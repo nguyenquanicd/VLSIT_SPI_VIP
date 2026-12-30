@@ -7,6 +7,126 @@ typedef struct {
   int unsigned dummy_edges;
   logic [7:0] bytes[$];
 } phase_t;
+// Parsed geometry belongs to one endpoint. Construct a fresh candidate
+// and publish it only after both parameter tables have been validated.
+class nor_geometry;
+  typedef struct packed {
+    bit [63:0] limit;
+    bit [3:0] types;
+  } region_t;
+  byte unsigned image[int unsigned];
+  int unsigned basic,words,map_ptr,map_words,page_bytes=256;
+  bit [1:0] address_mode;
+  longint unsigned capacity;
+  byte unsigned opcode[4],map_id;
+  int unsigned sizes[byte unsigned];
+  region_t regions[$];
+
+  function bit present(int unsigned start,count);
+    if(!count || start>=32'h1000000 || count>32'h1000000-start) return 0;
+    for(int unsigned i=start;i<start+count;i++) if(!image.exists(i)) return 0;
+    return 1;
+  endfunction
+  function bit [31:0] word_at(int unsigned pos);
+    return {image[pos+3],image[pos+2],image[pos+1],image[pos]};
+  endfunction
+  function bit locate();
+    int basic_rev,map_rev,last;
+    basic_rev=-1; map_rev=-1;
+    if(!present(0,8) || word_at(0)!=32'h50444653) return 0;
+    last=8+8*(1+int'(image[6]));
+    if(!present(8,last-8)) return 0;
+    for(int i=8;i<last;i+=8) begin
+      int unsigned offset,count;
+      if(image[i+7]!=8'hff || !(image[i] inside {0,8'h81})) continue;
+      if(image[i+2]!=1) return 0;
+      offset={image[i+6],image[i+5],image[i+4]}; count=image[i+3];
+      if(offset<last || offset%4 || !count || offset+4*count>32'h1000000) return 0;
+      if(image[i]==0 && int'(image[i+1])>=basic_rev) begin
+        basic_rev=image[i+1]; basic=offset; words=count;
+      end else if(image[i]==8'h81 && int'(image[i+1])>=map_rev) begin
+        map_rev=image[i+1]; map_ptr=offset; map_words=count;
+      end
+    end
+    if(map_ptr && basic<map_ptr+4*map_words && map_ptr<basic+4*words) return 0;
+    return basic!=0 && words>=9;
+  endfunction
+
+  function bit decode(input byte unsigned samples[$]);
+    bit [31:0] density,descriptor;
+    bit [3:0] available;
+    bit found,ended,seen[byte unsigned];
+    longint unsigned bits;
+    int pos,limit,probes;
+    if(!present(basic,4*words)) return 0;
+    density=word_at(basic+4);
+    if(density[31] && density[30:0]>43) return 0;
+    bits=density[31]?(64'd1<<density[30:0]):64'd1+density;
+    if(bits<8 || bits%8) return 0;
+    capacity=bits/8; address_mode=image[basic+2][2:1];
+    if(address_mode==3) return 0;
+    if(words>=11) page_bytes=1<<image[basic+40][7:4];
+    if(!page_bytes || page_bytes>capacity) return 0;
+    for(int i=0;i<4;i++) begin
+      int unsigned exponent;
+      byte unsigned cmd;
+      exponent=image[basic+28+2*i]; cmd=image[basic+29+2*i];
+      if(!exponent) continue;
+      if(exponent>=32 || (64'd1<<exponent)>capacity || cmd inside {0,255} ||
+         (sizes.exists(cmd) && sizes[cmd]!=(32'd1<<exponent))) return 0;
+      opcode[i]=cmd; sizes[cmd]=32'd1<<exponent; available[i]=1;
+    end
+    if(!map_ptr) begin
+      regions.push_back({capacity,available});
+      return samples.size()==0;
+    end
+    if(!present(map_ptr,4*map_words)) return 0;
+    pos=map_ptr; limit=pos+4*map_words; probes=0;
+    while(pos<limit) begin
+      descriptor=word_at(pos);
+      if(descriptor[1]) break;
+      if(probes>=8 || probes>=samples.size() || pos+8>limit || !descriptor[31:24]) return 0;
+      map_id={map_id[6:0],|(samples[probes]&descriptor[31:24])};
+      probes++; pos+=8;
+    end
+    if(samples.size()!=probes) return 0;
+    while(pos<limit && !ended) begin
+      int unsigned count;
+      longint unsigned total;
+      byte unsigned key;
+      descriptor=word_at(pos); pos+=4;
+      key=descriptor[15:8]; count=1+int'(descriptor[23:16]);
+      if(!descriptor[1] || seen.exists(key) || pos+4*count>limit) return 0;
+      seen[key]=1; ended=descriptor[0]; total=0;
+      repeat(count) begin
+        bit [31:0] part;
+        part=word_at(pos); pos+=4;
+        if((part[3:0]&~available)!=0) return 0;
+        total+=(64'd1+part[31:8])*256;
+        if(total>capacity) return 0;
+        if(key==map_id) regions.push_back({total,part[3:0]});
+      end
+      if(total!=capacity) return 0;
+      if(key==map_id) found=1;
+    end
+    return ended && found;
+  endfunction
+
+  function bit permits(input longint unsigned base,input byte unsigned cmd);
+    longint unsigned limit,lo;
+    bit [3:0] mask;
+    if(!sizes.exists(cmd) || base>=capacity || base%sizes[cmd]) return 0;
+    limit=base+sizes[cmd]; lo=0;
+    if(limit>capacity) return 0;
+    foreach(opcode[i]) if(opcode[i]==cmd) mask[i]=1;
+    foreach(regions[i]) begin
+      if(base<regions[i].limit && lo<limit && !(regions[i].types&mask)) return 0;
+      if(regions[i].limit>=limit) return 1;
+      lo=regions[i].limit;
+    end
+    return 0;
+  endfunction
+endclass
 endpackage
 
 interface spi_if(input logic clk, rst_n);

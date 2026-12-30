@@ -414,3 +414,206 @@ class spi_nor_nested_cmd extends spi_service_item;
   endtask
 endclass
 typedef spi_service_seq #(spi_nor_nested_cmd) spi_nor_nested_seq;
+
+class spi_discover_sfdp_cmd extends spi_service_item;
+  `uvm_object_utils(spi_discover_sfdp_cmd)
+  bit [1:0] p_mode; // input
+  byte unsigned p_samples[$]; // input
+  longint unsigned p_capacity; // output
+  int unsigned p_page_bytes; // output
+  byte unsigned p_map_id; // output
+  longint unsigned p_limits[$]; // output
+  bit [3:0] p_type_masks[$]; // output
+  int p_status; // output
+  function new(string name="spi_discover_sfdp_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_discover_sfdp_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_samples=src.p_samples;
+    p_capacity=src.p_capacity;
+    p_page_bytes=src.p_page_bytes;
+    p_map_id=src.p_map_id;
+    p_limits=src.p_limits;
+    p_type_masks=src.p_type_masks;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_discover_sfdp_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_samples!==other.p_samples) return 0;
+    if(p_capacity!==other.p_capacity) return 0;
+    if(p_page_bytes!==other.p_page_bytes) return 0;
+    if(p_map_id!==other.p_map_id) return 0;
+    if(p_limits!==other.p_limits) return 0;
+    if(p_type_masks!==other.p_type_masks) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.discover_sfdp(p_mode,
+      p_samples,
+      p_capacity,
+      p_page_bytes,
+      p_map_id,
+      p_limits,
+      p_type_masks,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_discover_sfdp_cmd) spi_discover_sfdp_seq;
+
+class spi_erase_range_cmd extends spi_service_item;
+  `uvm_object_utils(spi_erase_range_cmd)
+  bit [1:0] p_mode; // input
+  bit p_four_byte; // input
+  bit p_banked; // input
+  byte unsigned p_select_op; // input
+  byte unsigned p_read_bank_op; // input
+  bit p_bank_wren; // input
+  bit [39:0] p_start_addr; // input
+  longint unsigned p_length; // input
+  int unsigned p_max_commands; // input
+  int unsigned p_polls; // input
+  byte unsigned p_flag_op; // input
+  bit p_execute_plan; // input
+  byte unsigned p_opcodes[$]; // output
+  int unsigned p_spans[$]; // output
+  longint unsigned p_completed; // output
+  int p_status; // output
+  function new(string name="spi_erase_range_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_erase_range_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_four_byte=src.p_four_byte;
+    p_banked=src.p_banked;
+    p_select_op=src.p_select_op;
+    p_read_bank_op=src.p_read_bank_op;
+    p_bank_wren=src.p_bank_wren;
+    p_start_addr=src.p_start_addr;
+    p_length=src.p_length;
+    p_max_commands=src.p_max_commands;
+    p_polls=src.p_polls;
+    p_flag_op=src.p_flag_op;
+    p_execute_plan=src.p_execute_plan;
+    p_opcodes=src.p_opcodes;
+    p_spans=src.p_spans;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_erase_range_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_four_byte!==other.p_four_byte) return 0;
+    if(p_banked!==other.p_banked) return 0;
+    if(p_select_op!==other.p_select_op) return 0;
+    if(p_read_bank_op!==other.p_read_bank_op) return 0;
+    if(p_bank_wren!==other.p_bank_wren) return 0;
+    if(p_start_addr!==other.p_start_addr) return 0;
+    if(p_length!==other.p_length) return 0;
+    if(p_max_commands!==other.p_max_commands) return 0;
+    if(p_polls!==other.p_polls) return 0;
+    if(p_flag_op!==other.p_flag_op) return 0;
+    if(p_execute_plan!==other.p_execute_plan) return 0;
+    if(p_opcodes!==other.p_opcodes) return 0;
+    if(p_spans!==other.p_spans) return 0;
+    if(p_completed!==other.p_completed) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.erase_range(p_mode,
+      p_four_byte,
+      p_banked,
+      p_select_op,
+      p_read_bank_op,
+      p_bank_wren,
+      p_start_addr,
+      p_length,
+      p_max_commands,
+      p_polls,
+      p_flag_op,
+      p_execute_plan,
+      p_opcodes,
+      p_spans,
+      p_completed,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_erase_range_cmd) spi_erase_range_seq;
+
+class spi_detect_sfdp_cmd extends spi_service_item;
+  `uvm_object_utils(spi_detect_sfdp_cmd)
+  bit [1:0] p_mode; // input
+  bit p_four_byte; // input
+  int unsigned p_variable_dummy; // input
+  byte unsigned p_permitted[$]; // input
+  byte unsigned p_samples[$]; // output
+  longint unsigned p_capacity; // output
+  int unsigned p_page_bytes; // output
+  byte unsigned p_map_id; // output
+  longint unsigned p_limits[$]; // output
+  bit [3:0] p_type_masks[$]; // output
+  int p_status; // output
+  function new(string name="spi_detect_sfdp_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_detect_sfdp_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_four_byte=src.p_four_byte;
+    p_variable_dummy=src.p_variable_dummy;
+    p_permitted=src.p_permitted;
+    p_samples=src.p_samples;
+    p_capacity=src.p_capacity;
+    p_page_bytes=src.p_page_bytes;
+    p_map_id=src.p_map_id;
+    p_limits=src.p_limits;
+    p_type_masks=src.p_type_masks;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_detect_sfdp_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_four_byte!==other.p_four_byte) return 0;
+    if(p_variable_dummy!==other.p_variable_dummy) return 0;
+    if(p_permitted!==other.p_permitted) return 0;
+    if(p_samples!==other.p_samples) return 0;
+    if(p_capacity!==other.p_capacity) return 0;
+    if(p_page_bytes!==other.p_page_bytes) return 0;
+    if(p_map_id!==other.p_map_id) return 0;
+    if(p_limits!==other.p_limits) return 0;
+    if(p_type_masks!==other.p_type_masks) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.detect_sfdp(p_mode,
+      p_four_byte,
+      p_variable_dummy,
+      p_permitted,
+      p_samples,
+      p_capacity,
+      p_page_bytes,
+      p_map_id,
+      p_limits,
+      p_type_masks,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_detect_sfdp_cmd) spi_detect_sfdp_seq;

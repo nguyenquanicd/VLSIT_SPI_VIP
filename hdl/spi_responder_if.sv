@@ -111,36 +111,16 @@ interface spi_responder_if  (
   byte unsigned aliases[byte unsigned];
   int unsigned page_size=256,sector_size=4096;
   int unsigned erase_bytes[byte unsigned];
+  spi_service_types::nor_geometry geometry;
+  byte unsigned sfdp_samples[$];
   function automatic bit apply_sfdp();
-    int unsigned ptr,dwords,start,sz,op,page;
-    longint unsigned bits;
-    bit [31:0] density;
-    int unsigned sizes[byte unsigned];
-    if(sfdp.num()<16 || {sfdp[3],sfdp[2],sfdp[1],sfdp[0]}!=32'h50444653) return 0;
-    ptr=0; dwords=0; page=page_size;
-    for(int i=0;i<=sfdp[6];i++) begin
-      start=8+8*i;
-      if(start+8>sfdp.num()) return 0;
-      if(sfdp[start]==0 && sfdp[start+7]=='hff && sfdp[start+2]==1) begin
-        ptr={sfdp[start+6],sfdp[start+5],sfdp[start+4]};
-        dwords=sfdp[start+3];
-      end
-    end
-    if(!ptr || dwords<9 || ptr+4*dwords>sfdp.num()) return 0;
-    density={sfdp[ptr+7],sfdp[ptr+6],sfdp[ptr+5],sfdp[ptr+4]};
-    if(density[31] && density[30:0]>43) return 0;
-    bits=density[31]?(64'd1<<density[30:0]):64'd1+density;
-    if(bits<8 || bits%8) return 0;
-    for(int j=0;j<4;j++) begin
-      sz=sfdp[ptr+28+2*j]; op=sfdp[ptr+29+2*j];
-      if(!sz) continue;
-      if(sz>=32 || (64'd1<<sz)>bits/8 || !op || op==255) return 0;
-      sizes[op[7:0]]=1<<sz;
-    end
-    if(dwords>=11) page=1<<sfdp[ptr+40][7:4];
-    if(!page || page>bits/8) return 0;
-    page_size=page; capacity_bytes=bits/8; erase_bytes=sizes;
-    case(sfdp[ptr+2][2:1])
+    spi_service_types::nor_geometry candidate=new();
+    candidate.image=sfdp; candidate.page_bytes=page_size;
+    if(!candidate.locate() || !candidate.decode(sfdp_samples)) return 0;
+    geometry=candidate;
+    page_size=geometry.page_bytes; capacity_bytes=geometry.capacity;
+    erase_bytes=geometry.sizes;
+    case(geometry.address_mode)
       0:four_byte=0;
       2:four_byte=1;
       default:begin end
@@ -333,7 +313,9 @@ interface spi_responder_if  (
       int unsigned span;
       if(!write_enabled || tr.data.size()!=1+addr_len) return;
       span=erase_bytes[op]; a=address_of(tr); base=a-a%span;
-      if(!admissible(base,span)) begin erase_error=1; write_enabled=0; return; end
+      if((geometry!=null && !geometry.permits(base,op)) || !admissible(base,span)) begin
+        erase_error=1; write_enabled=0; return;
+      end
       park_current(); start_array(1,base,span,erase_ns); return;
     end
     if(operations.exists(op)) begin
@@ -368,6 +350,8 @@ interface spi_responder_if  (
         start_array(0,base,page_size,program_ns);
       end
       8'h20: if(write_enabled && tr.data.size()==addr_len+1) begin
+        // The legacy 20h default is only available without SFDP.
+        if(geometry!=null || !sector_size) begin erase_error=1; write_enabled=0; return; end
         a=address_of(tr); base=a-a%sector_size;
         if(!admissible(base,sector_size)) begin erase_error=1; write_enabled=0; return; end
         park_current(); start_array(1,base,sector_size,erase_ns);

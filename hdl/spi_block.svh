@@ -280,3 +280,174 @@ task automatic nor_nested(input bit [1:0] mode,input bit four_byte,
   nor_frame(mode,'{depth_op},1,1,0,response,status); if(status) return;
   if(response[0]!==parent_depth[7:0] || response[1]!==expected_count) status=6;
 endtask
+
+spi_service_types::nor_geometry geometry;
+always @(negedge rst_n) geometry=null;
+
+task automatic fetch_sfdp(input bit [1:0] mode,input spi_service_types::nor_geometry candidate,
+    input int unsigned offset,count,output int status);
+  logic [7:0] header[$],data_q[$];
+  header='{8'h5a,offset[23:16],offset[15:8],offset[7:0]};
+  repeat(count) data_q.push_back(0);
+  nor_frame(mode,header,1,1,16,data_q,status);
+  if(status) return;
+  foreach(data_q[i]) begin
+    if($isunknown(data_q[i])) begin status=4; return; end
+    candidate.image[offset+i]=data_q[i];
+  end
+endtask
+
+task automatic fetch_sfdp_tables(input bit [1:0] mode,
+    input spi_service_types::nor_geometry candidate,output int status);
+  fetch_sfdp(mode,candidate,0,8,status); if(status) return;
+  if(candidate.word_at(0)!=32'h50444653) begin status=1; return; end
+  fetch_sfdp(mode,candidate,8,8*(int'(candidate.image[6])+1),status); if(status) return;
+  if(!candidate.locate()) begin status=1; return; end
+  fetch_sfdp(mode,candidate,candidate.basic,4*candidate.words,status); if(status) return;
+  if(candidate.map_ptr) begin
+    fetch_sfdp(mode,candidate,candidate.map_ptr,4*candidate.map_words,status);
+    if(status) return;
+  end
+endtask
+
+task automatic resolve_sfdp(input bit [1:0] mode,input bit automatic_reads,four_byte,
+    input int unsigned variable_dummy,input byte unsigned permitted[$],
+    inout byte unsigned samples[$],output longint unsigned capacity,
+    output int unsigned page_bytes,output byte unsigned map_id,
+    output longint unsigned limits[$],output bit [3:0] type_masks[$],output int status);
+  spi_service_types::nor_geometry candidate=new();
+  geometry=null; capacity=0; page_bytes=0; map_id=0;
+  limits.delete(); type_masks.delete();
+  fetch_sfdp_tables(mode,candidate,status); if(status) return;
+  if(automatic_reads && candidate.map_ptr) begin
+    int pos,limit;
+    bit allowed[byte unsigned];
+    foreach(permitted[i]) allowed[permitted[i]]=1;
+    pos=candidate.map_ptr; limit=pos+4*candidate.map_words;
+    while(pos<limit) begin
+      bit [31:0] cmd,addr;
+      int unsigned n,dummy;
+      logic [7:0] header[$],value[$];
+      cmd=candidate.word_at(pos);
+      if(cmd[1]) break;
+      status=1;
+      if(!allowed.exists(cmd[15:8]) || pos+8>limit || !cmd[31:24] || samples.size()>=8) return;
+      addr=candidate.word_at(pos+4);
+      case(cmd[23:22])
+        0:n=0;
+        1:n=3;
+        2:n=4;
+        default:n=four_byte?4:3;
+      endcase
+      dummy=cmd[19:16]==15?variable_dummy:cmd[19:16];
+      if(dummy>255 || (n==3 && addr[31:24])) return;
+      header.push_back(cmd[15:8]);
+      for(int j=int'(n)-1;j>=0;j--) header.push_back(addr[8*j+:8]);
+      value.push_back(0);
+      nor_frame(mode,header,1,1,2*dummy,value,status);
+      if(status) return;
+      if($isunknown(value[0])) begin status=4; return; end
+      samples.push_back(value[0]); pos+=8;
+    end
+  end
+  if(!candidate.decode(samples)) begin status=1; return; end
+  geometry=candidate; capacity=geometry.capacity;
+  page_bytes=geometry.page_bytes; map_id=geometry.map_id;
+  foreach(geometry.regions[i]) begin
+    limits.push_back(geometry.regions[i].limit);
+    type_masks.push_back(geometry.regions[i].types);
+  end
+endtask
+
+task automatic discover_sfdp(input bit [1:0] mode,input byte unsigned samples[$],
+    output longint unsigned capacity,output int unsigned page_bytes,
+    output byte unsigned map_id,output longint unsigned limits[$],
+    output bit [3:0] type_masks[$],output int status);
+  byte unsigned permitted[$];
+  resolve_sfdp(mode,0,0,0,permitted,samples,capacity,page_bytes,map_id,limits,type_masks,status);
+endtask
+
+task automatic detect_sfdp(input bit [1:0] mode,input bit four_byte,
+    input int unsigned variable_dummy,input byte unsigned permitted[$],
+    output byte unsigned samples[$],output longint unsigned capacity,
+    output int unsigned page_bytes,output byte unsigned map_id,
+    output longint unsigned limits[$],output bit [3:0] type_masks[$],output int status);
+  samples.delete();
+  resolve_sfdp(mode,1,four_byte,variable_dummy,permitted,samples,capacity,page_bytes,
+               map_id,limits,type_masks,status);
+endtask
+
+// Greedy aligned powers of two. Every candidate is checked over all
+// intersecting regions. No command runs until the entire plan fits.
+function automatic bit plan_erase(input bit [39:0] start_addr,input longint unsigned length,
+    input bit four_byte,banked,input int unsigned max_commands,
+    output byte unsigned opcodes[$],output int unsigned spans[$]);
+  longint unsigned cursor,window,remaining;
+  byte unsigned ops[$];
+  int unsigned units[$];
+  opcodes.delete(); spans.delete();
+  if(geometry==null || !length || !max_commands) return 0;
+  if((four_byte && geometry.address_mode==0) || (!four_byte && geometry.address_mode==2)) return 0;
+  window=four_byte?64'h100000000:64'h1000000;
+  cursor=start_addr; remaining=length;
+  if(cursor>=geometry.capacity || length>geometry.capacity-cursor ||
+     cursor+length>window*(banked?256:1)) return 0;
+  while(remaining) begin
+    int unsigned best;
+    byte unsigned chosen;
+    best=0;
+    if(ops.size()>=max_commands) return 0;
+    foreach(geometry.sizes[op]) begin
+      int unsigned size_bytes;
+      size_bytes=geometry.sizes[op];
+      if(size_bytes>best && size_bytes<=remaining && size_bytes<=window-cursor%window &&
+         geometry.permits(cursor,op)) begin
+        best=size_bytes; chosen=op;
+      end
+    end
+    if(!best) return 0;
+    ops.push_back(chosen); units.push_back(best);
+    cursor+=best; remaining-=best;
+  end
+  opcodes=ops; spans=units; return 1;
+endfunction
+
+task automatic erase_range(input bit [1:0] mode,input bit four_byte,banked,
+    input byte unsigned select_op,read_bank_op,input bit bank_wren,
+    input bit [39:0] start_addr,input longint unsigned length,
+    input int unsigned max_commands,polls,input byte unsigned flag_op,input bit execute_plan,
+    output byte unsigned opcodes[$],output int unsigned spans[$],
+    output longint unsigned completed,output int status);
+  logic [7:0] empty[$],flags[$];
+  int unsigned done;
+  longint unsigned cursor;
+  completed=0; cursor=start_addr; status=1;
+  if(!plan_erase(start_addr,length,four_byte,banked,max_commands,opcodes,spans)) return;
+  if(!execute_plan) begin status=0; return; end
+  if(!polls || (banked && select_op==read_bank_op)) return;
+  foreach(opcodes[i]) begin
+    if((banked && opcodes[i] inside {select_op,read_bank_op}) ||
+       opcodes[i] inside {flag_op,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a}) return;
+  end
+  foreach(opcodes[i]) begin
+    if(banked) begin
+      bank_transfer(mode,four_byte,select_op,read_bank_op,bank_wren,
+                    cursor[39:0],2,0,0,spans[i],polls,opcodes[i],flag_op,empty,done,status);
+      if(status) return;
+    end else begin
+      nor_launch(mode,four_byte,cursor[31:0],1,0,spans[i],opcodes[i],empty,polls,status);
+      if(status) return;
+      nor_wait(mode,polls,status); if(status) return;
+      if(flag_op) begin
+        flags='{8'h00};
+        nor_frame(mode,'{flag_op},1,1,0,flags,status); if(status) return;
+        if(flags[0][5:4]!==0) begin status=5; return; end
+      end
+    end
+    // An ignored opcode can leave WEL set even when the device is idle.
+    flags='{8'h00};
+    nor_frame(mode,'{8'h05},1,1,0,flags,status); if(status) return;
+    if(flags[0][1:0]!==0) begin status=4; return; end
+    cursor+=spans[i]; completed+=spans[i];
+  end
+endtask

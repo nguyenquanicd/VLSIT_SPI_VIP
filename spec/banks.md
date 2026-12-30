@@ -52,3 +52,7 @@ See [program and erase suspend, reads and resume](suspend.md).
 ## Nested NOR operations
 
 See [suspended parents, bank isolation and nested writes](nesting.md).
+
+## Sector maps
+
+See [SFDP discovery and erase planning](sector_map.md) for mixed-region flash, configuration reads and exact erase ranges.
