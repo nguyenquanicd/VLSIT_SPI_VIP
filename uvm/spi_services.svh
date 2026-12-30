@@ -337,3 +337,80 @@ class spi_nor_control_cmd extends spi_service_item;
   endtask
 endclass
 typedef spi_service_seq #(spi_nor_control_cmd) spi_nor_control_seq;
+
+class spi_nor_nested_cmd extends spi_service_item;
+  `uvm_object_utils(spi_nor_nested_cmd)
+  bit [1:0] p_mode; // input
+  bit p_four_byte; // input
+  bit [31:0] p_address; // input
+  bit p_erase_en; // input
+  bit p_quad; // input
+  int unsigned p_unit_bytes; // input
+  byte unsigned p_erase_op; // input
+  byte unsigned p_depth_op; // input
+  byte unsigned p_flag_op; // input
+  logic [7:0] p_payload[$]; // input
+  int unsigned p_polls; // input
+  int unsigned p_parent_depth; // output
+  logic [7:0] p_flags; // output
+  int p_status; // output
+  function new(string name="spi_nor_nested_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_nor_nested_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_four_byte=src.p_four_byte;
+    p_address=src.p_address;
+    p_erase_en=src.p_erase_en;
+    p_quad=src.p_quad;
+    p_unit_bytes=src.p_unit_bytes;
+    p_erase_op=src.p_erase_op;
+    p_depth_op=src.p_depth_op;
+    p_flag_op=src.p_flag_op;
+    p_payload=src.p_payload;
+    p_polls=src.p_polls;
+    p_parent_depth=src.p_parent_depth;
+    p_flags=src.p_flags;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_nor_nested_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_four_byte!==other.p_four_byte) return 0;
+    if(p_address!==other.p_address) return 0;
+    if(p_erase_en!==other.p_erase_en) return 0;
+    if(p_quad!==other.p_quad) return 0;
+    if(p_unit_bytes!==other.p_unit_bytes) return 0;
+    if(p_erase_op!==other.p_erase_op) return 0;
+    if(p_depth_op!==other.p_depth_op) return 0;
+    if(p_flag_op!==other.p_flag_op) return 0;
+    if(p_payload!==other.p_payload) return 0;
+    if(p_polls!==other.p_polls) return 0;
+    if(p_parent_depth!==other.p_parent_depth) return 0;
+    if(p_flags!==other.p_flags) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.nor_nested(p_mode,
+      p_four_byte,
+      p_address,
+      p_erase_en,
+      p_quad,
+      p_unit_bytes,
+      p_erase_op,
+      p_depth_op,
+      p_flag_op,
+      p_payload,
+      p_polls,
+      p_parent_depth,
+      p_flags,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_nested_cmd) spi_nor_nested_seq;

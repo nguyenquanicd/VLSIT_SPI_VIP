@@ -243,3 +243,40 @@ task automatic nor_control(input bit [1:0] mode,action,
   end
   status=3;
 endtask
+
+
+// Depth is a profile-specific register. Never resume a parent implicitly.
+task automatic nor_nested(input bit [1:0] mode,input bit four_byte,
+    input bit [31:0] address,input bit erase_en,quad,input int unsigned unit_bytes,
+    input byte unsigned erase_op,depth_op,flag_op,input logic [7:0] payload[$],
+    input int unsigned polls,output int unsigned parent_depth,
+    output logic [7:0] flags,output int status);
+  logic [7:0] response[$];
+  logic [7:0] parent_flags,expected_count;
+  parent_depth=0; flags='x; status=1;
+  if(!polls || !depth_op || !flag_op || depth_op==flag_op) return;
+  response='{8'h00,8'h00};
+  nor_frame(mode,'{depth_op},1,1,0,response,status); if(status) return;
+  if($isunknown(response[0]) || response[0] inside {0,255}) begin status=6; return; end
+  parent_depth=response[0];
+  if($isunknown(response[1])) begin status=6; return; end
+  expected_count=response[1]+8'd1;
+  void'(response.pop_back());
+  nor_frame(mode,'{flag_op},1,1,0,response,status); if(status) return;
+  flags=response[0]; parent_flags=flags;
+  if($isunknown(flags) || !flags[7] || !(flags[6]^flags[2])) begin status=6; return; end
+  if(flags[5:4]!=0) begin status=5; return; end
+  nor_launch(mode,four_byte,address,erase_en,quad,unit_bytes,erase_op,payload,polls,status);
+  if(status) return;
+  nor_wait(mode,polls,status); if(status) return;
+  nor_frame(mode,'{flag_op},1,1,0,response,status); if(status) return;
+  flags=response[0];
+  if($isunknown(flags)) begin status=4; return; end
+  if(flags[5:4]!=0) begin status=5; return; end
+  if(!flags[7] || {flags[6],flags[2]}!=={parent_flags[6],parent_flags[2]}) begin
+    status=6; return;
+  end
+  response.push_back(0);
+  nor_frame(mode,'{depth_op},1,1,0,response,status); if(status) return;
+  if(response[0]!==parent_depth[7:0] || response[1]!==expected_count) status=6;
+endtask

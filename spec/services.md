@@ -43,3 +43,7 @@ See [bank selection, transfer splitting and passive decoding](banks.md).
 ## Interruptible NOR operations
 
 See [program and erase suspend, reads and resume](suspend.md).
+
+## Nested NOR operations
+
+See [suspended parents, bank isolation and nested writes](nesting.md).

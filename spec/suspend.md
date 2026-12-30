@@ -33,14 +33,18 @@ Enable flash_enabled and suspend_enabled before running the responder. Set progr
 
 ## Responder behavior
 
-The policy stages one program or erase at a time. Program uses bitwise AND, including repeated writes to a wrapped page. Erase covers the selected block or the entire sparse array. Suspend saves the remaining interval and clears the busy indication. Resume continues that interval. The responder commits at the first reference clock or flash access at or after the deadline. Reset cancels an uncommitted operation. This is a deterministic simulation policy for reset during programming.
+The default policy stages one program or erase at a time. Program uses bitwise AND, including repeated writes to a wrapped page. Erase covers the selected block or the entire sparse array. Suspend saves the remaining interval and clears the busy indication. Resume continues that interval. The responder commits at the first reference clock or flash access at or after the deadline. Reset cancels an uncommitted operation. This is a deterministic simulation policy for reset during programming.
 
-While suspended, reads of the affected page or erase region return FFh. Other storage is readable. A second program or erase is rejected and sets its sticky error. Protection is evaluated at launch. Use separate noncolliding opcodes for the bank register, operations, aliases, flags, suspend and resume. Defaults are 75h for suspend and 7Ah for resume. Configure suspend_opcode and resume_opcode on the responder and the corresponding pause_op and resume_op on the source.
+While suspended, reads of the affected page or erase region return FFh. Other storage is readable. By default a second program or erase is rejected and sets its sticky error. Protection is evaluated at launch. Use separate noncolliding opcodes for the bank register, operations, aliases, flags, suspend and resume. Defaults are 75h for suspend and 7Ah for resume. Configure suspend_opcode and resume_opcode on the responder and the corresponding pause_op and resume_op on the source.
 
 ## Flags and errors
 
 The default flag command is 70h. Bit 7 means ready, bit 6 erase suspended, bit 5 erase error, bit 4 program error and bit 2 program suspended. Polling only the busy bit on 05h cannot distinguish idle from suspended. Clear stale errors with clear_flags_opcode (default 50h) before starting. Raw flags are available in p_flags.
 
-Status 1 indicates invalid input, 3 poll timeout, 4 an invalid status sample or WEL failure and 5 a sticky error. If suspend arrives too late the operation may already have committed. Inspect the flags before deciding whether to retry. The responder supports a single pending array operation. It does not execute nested writes to another bank.
+Status 1 indicates invalid input, 3 poll timeout, 4 an invalid status sample or WEL failure and 5 a sticky error. If suspend arrives too late the operation may already have committed. Inspect the flags before deciding whether to retry. Increase operation_limit to allow disjoint nested writes during suspension.
 
 Runtime qualification is deferred.
+
+## Nested NOR operations
+
+See [suspended parents, bank isolation and nested writes](nesting.md).

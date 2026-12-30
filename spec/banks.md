@@ -48,3 +48,7 @@ Runtime qualification remains pending.
 ## Interruptible NOR operations
 
 See [program and erase suspend, reads and resume](suspend.md).
+
+## Nested NOR operations
+
+See [suspended parents, bank isolation and nested writes](nesting.md).
