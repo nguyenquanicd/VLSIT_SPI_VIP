@@ -36,5 +36,7 @@
   "extensions": "Opt-in serial NOR policy and sampled DQS training",
   "profile": "SFDP image streaming and NOR opcode remapping",
   "advanced_modes": "Independent NOR address, dummy and payload phases",
-  "combinations": "Phase-specific SPI rates with SFDP-derived NOR geometry"
+  "combinations": "Phase-specific SPI rates with SFDP-derived NOR geometry",
+  "peer_features": "NOR program and erase protection with sticky status",
+  "peer_constraints": "Default status and clear opcodes are 70h and 50h. Configure them for the part and avoid collisions with registered commands."
 }

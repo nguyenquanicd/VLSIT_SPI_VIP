@@ -40,6 +40,27 @@ interface spi_responder_if  (
   packet opcodes[bit[7:0]];
   // Optional stimulus policy, never a DUT reference.
   bit flash_enabled=0,write_enabled=0,four_byte=0;
+  longint unsigned capacity_bytes=0;
+  bit protected_sector[int unsigned];
+  bit program_error,erase_error;
+  byte unsigned flag_status_opcode=8'h70,clear_flags_opcode=8'h50;
+  int unsigned protection_unit=4096;
+  function automatic void protect(input int unsigned start_addr,last_addr,input bit enabled);
+    int unsigned first,last;
+    if(!protection_unit || last_addr<start_addr) $fatal(1,"NOR range");
+    first=start_addr/protection_unit; last=last_addr/protection_unit;
+    for(longint unsigned i=first;i<=last;i++) begin
+      if(enabled) protected_sector[i]=1; else protected_sector.delete(i);
+    end
+  endfunction
+  function automatic bit locked_range(input int unsigned base,span);
+    longint unsigned limit;
+    limit=64'(base)+span;
+    if(!span || limit>64'h100000000 || (capacity_bytes && limit>capacity_bytes)) return 1;
+    foreach(protected_sector[i]) if(64'(i)*protection_unit<limit &&
+        (64'(i)+1)*protection_unit>base) return 1;
+    return 0;
+  endfunction
   byte unsigned storage[int unsigned];
   byte unsigned sfdp[int unsigned];
   typedef struct {
@@ -65,7 +86,6 @@ interface spi_responder_if  (
   endfunction
   byte unsigned aliases[byte unsigned];
   int unsigned page_size=256,sector_size=4096;
-  longint unsigned capacity_bytes=0;
   int unsigned erase_bytes[byte unsigned];
   function automatic bit apply_sfdp();
     int unsigned ptr,dwords,start,sz,op,page;
@@ -122,6 +142,8 @@ interface spi_responder_if  (
   function automatic byte unsigned lookup(packet tr,int phase_no);
     int unsigned a;
     if(phase_no==0) return 8'hff;
+    if(tr.data[0][7:0]==flag_status_opcode)
+      return {$realtime>=busy_until,1'b0,erase_error,program_error,4'b0};
     if(operations.exists(tr.data[0][7:0])) begin
       operation_t op;
       op=operations[tr.data[0][7:0]];
@@ -152,11 +174,12 @@ interface spi_responder_if  (
     byte unsigned op;
     if(!tr.data.size() || $realtime<busy_until) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
+    if(op==clear_flags_opcode) begin erase_error=0; program_error=0; return; end
     if(erase_bytes.exists(op)) begin
       int unsigned span;
       if(!write_enabled || tr.data.size()!=1+addr_len) return;
       span=erase_bytes[op]; a=address_of(tr); base=a-a%span;
-      if(capacity_bytes && a>=capacity_bytes) return;
+      if(locked_range(base,span)) begin erase_error=1; write_enabled=0; return; end
       foreach(storage[k]) if(k>=base && k-base<span) storage.delete(k);
       write_enabled=0; busy_until=$realtime+erase_ns; return;
     end
@@ -165,6 +188,7 @@ interface spi_responder_if  (
       cfg=operations[op];
       if(cfg.program_data && write_enabled && tr.data.size()>1+cfg.address_bytes) begin
         a=custom_address(tr,cfg); base=a-a%page_size;
+        if(locked_range(base,page_size)) begin program_error=1; write_enabled=0; return; end
         for(int i=1+cfg.address_bytes;i<tr.data.size();i++) begin
           if(capacity_bytes && a>=capacity_bytes) break;
           if(!storage.exists(a)) storage[a]='1;
@@ -181,6 +205,7 @@ interface spi_responder_if  (
       8'he9:four_byte=0;
       8'h02,8'h32: if(write_enabled && tr.data.size()>addr_len+1) begin
         a=address_of(tr); base=a-a%page_size;
+        if(locked_range(base,page_size)) begin program_error=1; write_enabled=0; return; end
         for(int i=addr_len+1;i<tr.data.size();i++) begin
           if(capacity_bytes && a>=capacity_bytes) break;
           if(!storage.exists(a)) storage[a]='1;
@@ -191,10 +216,12 @@ interface spi_responder_if  (
       end
       8'h20: if(write_enabled && tr.data.size()==addr_len+1) begin
         a=address_of(tr); base=a-a%sector_size;
+        if(locked_range(base,sector_size)) begin erase_error=1; write_enabled=0; return; end
         for(int j=0;j<sector_size;j++) storage.delete(base+j);
         busy_until=$realtime+erase_ns; write_enabled=0;
       end
       8'hc7,8'h60:if(write_enabled) begin
+        if(protected_sector.num()) begin erase_error=1; write_enabled=0; return; end
         storage.delete(); write_enabled=0; busy_until=$realtime+erase_ns;
       end
     endcase

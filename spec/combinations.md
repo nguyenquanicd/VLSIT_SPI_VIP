@@ -20,3 +20,8 @@ See [advanced modes](modes.md), [profile API](profiles.md), [earlier extensions]
 ## Status
 
 Design reference — SPI SDR/DDR and generic NOR stimulus profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+
+## NOR program and erase protection with sticky status
+
+See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.

@@ -49,3 +49,8 @@ See the [advanced mode API and configuration](modes.md). Runtime qualification i
 ## Phase-specific SPI rates with SFDP-derived NOR geometry
 
 See the [combined mode API](combinations.md). Runtime qualification is deferred.
+
+
+## NOR program and erase protection with sticky status
+
+See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
