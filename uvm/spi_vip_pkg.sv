@@ -9,4 +9,5 @@ package spi_vip_pkg;
   `include "spi_coverage.svh"
   `include "spi_agent.svh"
   `include "spi_seq.svh"
+  `include "spi_responder.svh"
 endpackage

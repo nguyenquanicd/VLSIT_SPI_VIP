@@ -2,7 +2,7 @@
 
 **Development preview · NOT_RUN · no approved gates**
 
-Modes 0–3, one/two/four/eight lanes, programmable word size and order, command-to-read turnaround and dummy clocks. Deferred scope includes SDR only, fixed lane count per select, no device command database.
+Modes 0–3, one/two/four/eight lanes, programmable word size and order, command-to-read turnaround and dummy clocks. See [current limits](spec/responder.md).
 
 [Draft contract](spec/spi_vip_spec.md) · [Interface and transfer task](hdl/spi_if.sv) · [Active example](examples/quickstart/spi_quickstart.sv) · [Passive example](examples/passive/spi_passive.sv)
 
@@ -17,3 +17,13 @@ The preview configuration documents the source interface. It has not been approv
 ## Extended transfers
 
 [Block API, protocol options and limitations](spec/block_api.md) · Development source, verification deferred.
+
+
+## Responder extension
+
+Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and optional double-edge transfers. [Integration and limitations](spec/responder.md). Verification deferred.
+
+
+Use exchange_phases(header,command_width,data_width,ddr,gap_edges,payload,reading) for a mode-0 SDR header followed by SDR or DDR payload. Set target turnaround and lane counts to match.
+
+**Current limits** — No built-in flash command sets, DQS calibration or storage models.

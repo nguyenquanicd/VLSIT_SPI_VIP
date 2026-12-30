@@ -3,7 +3,7 @@
   "tag": "spi",
   "protocol": "SPI / QSPI / OSPI",
   "scope": "Modes 0\u20133, one/two/four/eight lanes, programmable word size and order, command-to-read turnaround and dummy clocks",
-  "deferred": "SDR only, fixed lane count per select, no device command database",
+  "deferred": "No built-in flash command sets, DQS calibration or storage models.",
   "outputs": {
     "cs_n": 1,
     "sclk": 1,
@@ -30,5 +30,7 @@
     "opt_lsb_first": "0",
     "opt_read_index": "'1",
     "opt_dummy": "0"
-  }
+  },
+  "responder": "Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and optional double-edge transfers",
+  "role_extension": "Multi-lane responder and DDR phase engine"
 }

@@ -34,3 +34,27 @@ task automatic transfer_block(
   tick(); cs_n=1; dq_oe=0; tick();
   end
 endtask
+
+
+task automatic exchange_phases(input byte unsigned header[$],input int unsigned command_width,
+  input int unsigned data_width,input bit ddr,input int unsigned gap_edges,
+  inout byte unsigned payload[$],input bit reading);
+  int m;
+  if(!(command_width inside {1,2,4,8}) || !(data_width inside {1,2,4,8})) $fatal(1,"SPI lanes");
+  tick(); sclk=0; cs_n=0;
+  m=(1<<command_width)-1; dq_oe=m;
+  foreach(header[i]) for(int k=8-command_width;k>=0;k-=command_width) begin
+    dq_out=(header[i]>>k)&m; tick(); sclk=1; tick(); sclk=0;
+  end
+  dq_oe=0; repeat(gap_edges) begin tick(); sclk=!sclk; end
+  m=(1<<data_width)-1; dq_oe=reading?0:m;
+  foreach(payload[i]) begin
+    if(reading) payload[i]=0;
+    for(int k=8-data_width;k>=0;k-=data_width) begin
+      dq_out=(payload[i]>>k)&m; tick(); sclk=!sclk;
+      if(reading) payload[i]|=(data_width==1?int'(dq_in[1]):(dq_in&m))<<k;
+      if(!ddr) begin tick(); sclk=!sclk; end
+    end
+  end
+  tick(); cs_n=1; dq_oe=0; sclk=0;
+endtask
