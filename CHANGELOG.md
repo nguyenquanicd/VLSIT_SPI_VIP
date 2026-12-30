@@ -15,3 +15,8 @@ Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and
 ## Unreleased extended profile
 
 Opt-in serial NOR policy and sampled DQS training. See [integration notes](spec/extensions.md).
+
+
+## SFDP image streaming and NOR opcode remapping
+
+See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.

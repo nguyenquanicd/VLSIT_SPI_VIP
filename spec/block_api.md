@@ -24,9 +24,14 @@ The initial single-role scope is extended below. This is an unqualified source e
 
 Multi-lane responder and DDR phase engine. Use exchange_phases(header,command_width,data_width,ddr,gap_edges,payload,reading) for a mode-0 SDR header followed by SDR or DDR payload. Set target turnaround and lane counts to match.
 
-Generic NOR stimulus only. No vendor-specific command guarantee. Never use this storage policy as independent RTL evidence. See [responder usage](responder.md).
+The caller supplies the SFDP image and device geometry. An alias inherits the entire command format. See [responder usage](responder.md).
 
 
 ## Extended profile
 
 [Opt-in serial NOR policy and sampled DQS training](extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.
+
+
+## SFDP image streaming and NOR opcode remapping
+
+See the [profile API and configuration](profiles.md). Runtime qualification is deferred.

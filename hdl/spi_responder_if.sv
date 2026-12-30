@@ -41,6 +41,16 @@ interface spi_responder_if  (
   // Optional stimulus policy, never a DUT reference.
   bit flash_enabled=0,write_enabled=0,four_byte=0;
   byte unsigned storage[int unsigned];
+  byte unsigned sfdp[int unsigned];
+  byte unsigned aliases[byte unsigned];
+  function automatic int load_sfdp(input string filename);
+    int fd,v,n;
+    fd=$fopen(filename,"rb");
+    if(!fd) return -1;
+    sfdp.delete(); n=0; v=$fgetc(fd);
+    while(v>=0) begin sfdp[n++]=v; v=$fgetc(fd); end
+    $fclose(fd); return n;
+  endfunction
   bit [23:0] jedec_id=24'hef4018;
   int unsigned page_size=256,sector_size=4096;
   realtime busy_until=0,program_ns=50000,erase_ns=1000000;
@@ -54,6 +64,11 @@ interface spi_responder_if  (
     int unsigned a;
     if(phase_no==0) return 8'hff;
     case(tr.data[0][7:0])
+      8'h5a: begin
+        if(phase_no<4) return '1;
+        a={tr.data[1][7:0],tr.data[2][7:0],tr.data[3][7:0]}+phase_no-4;
+        return sfdp.exists(a)?sfdp[a]:8'hff;
+      end
       8'h9f: return phase_no<=3?jedec_id>>(24-phase_no*8):8'hff;
       8'h05: return {6'd0,write_enabled,$realtime<busy_until};
       8'h03,8'h0b,8'h6b: begin
@@ -113,8 +128,9 @@ interface spi_responder_if  (
           if(flash_enabled) begin
             lanes=1;
             if(phase_no==1) begin
-              turnaround=four_byte?5:4;
-              dummy_edges=q.data[0] inside {8'h0b,8'h6b}?16:0;
+              if(aliases.exists(q.data[0][7:0])) q.data[0]=aliases[q.data[0][7:0]];
+              turnaround=(four_byte && q.data[0]!=8'h5a)?5:4;
+              dummy_edges=q.data[0] inside {8'h0b,8'h6b,8'h5a}?16:0;
             end
             if(phase_no>=turnaround && phase_no && q.data[0] inside {8'h6b,8'h32}) lanes=4;
           end

@@ -6,7 +6,7 @@ Set flash_enabled on the target and use mode 0 for byte commands. Supported opco
 
 ## Integration limits
 
-Generic NOR stimulus only. No vendor-specific command guarantee. Never use this storage policy as independent RTL evidence.
+The caller supplies the SFDP image and device geometry. An alias inherits the entire command format.
 
 Use the updated sim/spi_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 
@@ -20,3 +20,8 @@ Use the updated sim/spi_vip.f from the repository root with UVM compiled first. 
 ## Reference and evidence
 
 Design reference — SPI SDR/DDR and generic NOR stimulus profile. Development source only. Simulation, conformance, coverage, mutation and independent RTL qualification are NOT_RUN. Never substitute these stimulus utilities for a separately sourced RTL DUT.
+
+
+## SFDP image streaming and NOR opcode remapping
+
+See the [profile API and configuration](profiles.md). Runtime qualification is deferred.
