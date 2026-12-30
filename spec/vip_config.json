@@ -3,7 +3,7 @@
   "tag": "spi",
   "protocol": "SPI / QSPI / OSPI",
   "scope": "Modes 0\u20133, one/two/four/eight lanes, programmable word size and order, command-to-read turnaround and dummy clocks",
-  "deferred": "Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming.",
+  "deferred": "Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data.",
   "outputs": {
     "cs_n": 1,
     "sclk": 1,
@@ -35,5 +35,6 @@
   "role_extension": "Multi-lane responder and DDR phase engine",
   "extensions": "Opt-in serial NOR policy and sampled DQS training",
   "profile": "SFDP image streaming and NOR opcode remapping",
-  "advanced_modes": "Independent NOR address, dummy and payload phases"
+  "advanced_modes": "Independent NOR address, dummy and payload phases",
+  "combinations": "Phase-specific SPI rates with SFDP-derived NOR geometry"
 }

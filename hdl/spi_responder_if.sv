@@ -48,6 +48,8 @@ interface spi_responder_if  (
     int unsigned base;
   } operation_t;
   operation_t operations[byte unsigned];
+  // Select DTR independently for the address and payload of registered opcodes.
+  bit address_ddr[byte unsigned],payload_ddr[byte unsigned];
   function automatic void define_operation(input byte unsigned opcode,
       input int unsigned address_bytes,dummy_clocks,address_lanes,payload_lanes,
       input bit program_data,input int unsigned base);
@@ -62,6 +64,45 @@ interface spi_responder_if  (
     return op.base+a;
   endfunction
   byte unsigned aliases[byte unsigned];
+  int unsigned page_size=256,sector_size=4096;
+  longint unsigned capacity_bytes=0;
+  int unsigned erase_bytes[byte unsigned];
+  function automatic bit apply_sfdp();
+    int unsigned ptr,dwords,start,sz,op,page;
+    longint unsigned bits;
+    bit [31:0] density;
+    int unsigned sizes[byte unsigned];
+    if(sfdp.num()<16 || {sfdp[3],sfdp[2],sfdp[1],sfdp[0]}!=32'h50444653) return 0;
+    ptr=0; dwords=0; page=page_size;
+    for(int i=0;i<=sfdp[6];i++) begin
+      start=8+8*i;
+      if(start+8>sfdp.num()) return 0;
+      if(sfdp[start]==0 && sfdp[start+7]=='hff && sfdp[start+2]==1) begin
+        ptr={sfdp[start+6],sfdp[start+5],sfdp[start+4]};
+        dwords=sfdp[start+3];
+      end
+    end
+    if(!ptr || dwords<9 || ptr+4*dwords>sfdp.num()) return 0;
+    density={sfdp[ptr+7],sfdp[ptr+6],sfdp[ptr+5],sfdp[ptr+4]};
+    if(density[31] && density[30:0]>35) return 0;
+    bits=density[31]?(64'd1<<density[30:0]):64'd1+density;
+    if(bits<8 || bits%8) return 0;
+    for(int j=0;j<4;j++) begin
+      sz=sfdp[ptr+28+2*j]; op=sfdp[ptr+29+2*j];
+      if(!sz) continue;
+      if(sz>=32 || (64'd1<<sz)>bits/8 || !op || op==255) return 0;
+      sizes[op[7:0]]=1<<sz;
+    end
+    if(dwords>=11) page=1<<sfdp[ptr+40][7:4];
+    if(!page || page>bits/8) return 0;
+    page_size=page; capacity_bytes=bits/8; erase_bytes=sizes;
+    case(sfdp[ptr+2][2:1])
+      0:four_byte=0;
+      2:four_byte=1;
+      default:begin end
+    endcase
+    return 1;
+  endfunction
   function automatic int load_sfdp(input string filename);
     int fd,v,n;
     fd=$fopen(filename,"rb");
@@ -71,7 +112,6 @@ interface spi_responder_if  (
     $fclose(fd); return n;
   endfunction
   bit [23:0] jedec_id=24'hef4018;
-  int unsigned page_size=256,sector_size=4096;
   realtime busy_until=0,program_ns=50000,erase_ns=1000000;
   function automatic int unsigned address_of(packet tr);
     int unsigned a;
@@ -87,7 +127,8 @@ interface spi_responder_if  (
       op=operations[tr.data[0][7:0]];
       if(op.program_data || phase_no<=op.address_bytes || $realtime<busy_until) return '1;
       a=custom_address(tr,op)+phase_no-1-op.address_bytes;
-      return storage.exists(a)?storage[a]:'1;
+      if(capacity_bytes && a>=capacity_bytes) return 8'hff;
+        return storage.exists(a)?storage[a]:'1;
     end
     case(tr.data[0][7:0])
       8'h5a: begin
@@ -100,6 +141,7 @@ interface spi_responder_if  (
       8'h03,8'h0b,8'h6b: begin
         if(phase_no<turnaround || $realtime<busy_until) return 8'hff;
         a=address_of(tr)+phase_no-turnaround;
+        if(capacity_bytes && a>=capacity_bytes) return 8'hff;
         return storage.exists(a)?storage[a]:8'hff;
       end
       default:return 8'hff;
@@ -110,12 +152,21 @@ interface spi_responder_if  (
     byte unsigned op;
     if(!tr.data.size() || $realtime<busy_until) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
+    if(erase_bytes.exists(op)) begin
+      int unsigned span;
+      if(!write_enabled || tr.data.size()!=1+addr_len) return;
+      span=erase_bytes[op]; a=address_of(tr); base=a-a%span;
+      if(capacity_bytes && a>=capacity_bytes) return;
+      foreach(storage[k]) if(k>=base && k-base<span) storage.delete(k);
+      write_enabled=0; busy_until=$realtime+erase_ns; return;
+    end
     if(operations.exists(op)) begin
       operation_t cfg;
       cfg=operations[op];
       if(cfg.program_data && write_enabled && tr.data.size()>1+cfg.address_bytes) begin
         a=custom_address(tr,cfg); base=a-a%page_size;
         for(int i=1+cfg.address_bytes;i<tr.data.size();i++) begin
+          if(capacity_bytes && a>=capacity_bytes) break;
           if(!storage.exists(a)) storage[a]='1;
           storage[a]&=tr.data[i][7:0]; a=base+(a+1)%page_size;
         end
@@ -131,6 +182,7 @@ interface spi_responder_if  (
       8'h02,8'h32: if(write_enabled && tr.data.size()>addr_len+1) begin
         a=address_of(tr); base=a-a%page_size;
         for(int i=addr_len+1;i<tr.data.size();i++) begin
+          if(capacity_bytes && a>=capacity_bytes) break;
           if(!storage.exists(a)) storage[a]='1;
           storage[a]&=tr.data[i][7:0];
           a=base+(a+1)%page_size;
@@ -161,8 +213,10 @@ interface spi_responder_if  (
         int lanes,n,phase_no,idx;
         logic [31:0] reply_byte;
         bit [31:0] v;
+        bit double_rate;
         phase_no=0;
         forever begin
+          double_rate=ddr;
           lanes=phase_no==0?command_lanes:data_lanes;
           if(flash_enabled) begin
             lanes=1;
@@ -176,6 +230,10 @@ interface spi_responder_if  (
               op=operations[q.data[0][7:0]];
               turnaround=1+op.address_bytes; dummy_edges=2*op.dummy_clocks;
               lanes=phase_no<turnaround?op.address_lanes:op.payload_lanes;
+              if(phase_no<turnaround && address_ddr.exists(q.data[0][7:0]))
+                double_rate=address_ddr[q.data[0][7:0]];
+              if(phase_no>=turnaround && payload_ddr.exists(q.data[0][7:0]))
+                double_rate=payload_ddr[q.data[0][7:0]];
             end else if(phase_no>=turnaround && phase_no && q.data[0] inside {8'h6b,8'h32}) lanes=4;
           end
           reply_byte=flash_enabled?lookup(q,phase_no):r.word(phase_no);
@@ -184,7 +242,7 @@ interface spi_responder_if  (
             dq_oe=0; repeat(dummy_edges) @(sclk);
           end
           for(int k=0;k<n;k++) begin
-            if(!ddr && mode[0]) @(sclk);
+            if(!double_rate && mode[0]) @(sclk);
             idx=lsb_first?k*lanes:8-(k+1)*lanes;
             dq_oe=lanes==1?2:(phase_no>=turnaround?(1<<lanes)-1:0);
             if(flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
@@ -192,11 +250,11 @@ interface spi_responder_if  (
             end else if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
             @(sclk); v|=(dq_in & ((1<<lanes)-1))<<idx;
-            if(!ddr && !mode[0] && k!=n-1) @(sclk);
+            if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
           if(phase_no==0 && opcodes.exists(v[7:0])) r=opcodes[v[7:0]];
-          if(!ddr && !mode[0]) @(sclk);
+          if(!double_rate && !mode[0]) @(sclk);
           phase_no++;
         end
       end

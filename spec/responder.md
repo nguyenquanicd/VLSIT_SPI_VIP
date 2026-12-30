@@ -22,7 +22,7 @@ Use lane counts 1, 2, 4 or 8. Preload before CS. Mode bit 0 selects CPHA. CPOL f
 
 ## Limits
 
-Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming. See [extension API](extensions.md) for details. No qualification results.
+Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
@@ -44,3 +44,8 @@ See the [profile API and configuration](profiles.md). Runtime qualification is d
 ## Independent NOR address, dummy and payload phases
 
 See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
+
+
+## Phase-specific SPI rates with SFDP-derived NOR geometry
+
+See the [combined mode API](combinations.md). Runtime qualification is deferred.

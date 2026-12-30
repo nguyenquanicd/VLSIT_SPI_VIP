@@ -25,3 +25,8 @@ See the [profile API and configuration](spec/profiles.md). Runtime qualification
 ## Independent NOR address, dummy and payload phases
 
 See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.
+
+
+## Phase-specific SPI rates with SFDP-derived NOR geometry
+
+See the [combined mode API](spec/combinations.md). Runtime qualification is deferred.

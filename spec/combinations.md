@@ -1,0 +1,22 @@
+# SPI / QSPI / OSPI · Phase-specific SPI rates with SFDP-derived NOR geometry
+
+## Usage
+
+Use transaction with ordered phase_t entries specifying lanes, ddr, read_en, lsb, dummy_edges and bytes. The mode applies across CS. Set read queue lengths in advance. In the NOR peer call load_sfdp and then apply_sfdp. A valid basic table selects density, page size when available, erase sizes and opcodes. For registered opcodes set address_ddr[opcode] and payload_ddr[opcode] separately. Unset entries inherit ddr. Match the command bit order and clock mode across peers.
+
+## Integration
+
+Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data.
+
+Use sim/spi_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
+
+## Implementation
+
+- [hdl/spi_block.svh](../hdl/spi_block.svh)
+- [hdl/spi_responder_if.sv](../hdl/spi_responder_if.sv)
+
+See [advanced modes](modes.md), [profile API](profiles.md), [earlier extensions](extensions.md), [responder](responder.md) and [transfer tasks](block_api.md).
+
+## Status
+
+Design reference — SPI SDR/DDR and generic NOR stimulus profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.

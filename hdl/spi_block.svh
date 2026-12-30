@@ -58,3 +58,38 @@ task automatic exchange_phases(input byte unsigned header[$],input int unsigned 
   end
   tick(); cs_n=1; dq_oe=0; sclk=0;
 endtask
+
+
+// Independent mode, bit order, lane count and edge rate for each phase.
+typedef struct {
+  int unsigned lanes;
+  bit ddr,read_en,lsb;
+  int unsigned dummy_edges;
+  logic [7:0] bytes[$];
+} phase_t;
+task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output int status);
+  int lane_count,index;
+  status=1;
+  if(!phases.size()) return;
+  foreach(phases[i]) if(!(phases[i].lanes inside {1,2,4,8})) return;
+  sclk=mode[1]; dq_oe=0; tick(); cs_n=0;
+  foreach(phases[i]) begin
+    lane_count=phases[i].lanes;
+    dq_oe=0;
+    repeat(phases[i].dummy_edges) begin tick(); sclk=!sclk; end
+    dq_oe=phases[i].read_en?0:(1<<lane_count)-1;
+    for(int j=0;j<phases[i].bytes.size();j++) begin
+      for(int k=0;k<8;k+=lane_count) begin
+        index=phases[i].lsb?k:8-k-lane_count;
+        if(!phases[i].ddr && mode[0]) begin tick(); sclk=!sclk; end
+        if(!phases[i].read_en) dq_out=phases[i].bytes[j]>>index;
+        tick();
+        if(phases[i].read_en) for(int l=0;l<lane_count;l++)
+          phases[i].bytes[j][index+l]=dq_in[lane_count==1?1:l];
+        sclk=!sclk;
+        if(!phases[i].ddr && !mode[0]) begin tick(); sclk=!sclk; end
+      end
+    end
+  end
+  tick(); cs_n=1; dq_oe=0; sclk=mode[1]; status=0;
+endtask

@@ -6,7 +6,7 @@ Set flash_enabled and call load_sfdp with a binary image. A negative result mean
 
 ## Integration
 
-Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming.
+Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data.
 
 Use sim/spi_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
 
@@ -24,3 +24,8 @@ Design reference — SPI SDR/DDR and generic NOR stimulus profile. Runtime quali
 ## Independent NOR address, dummy and payload phases
 
 See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
+
+
+## Phase-specific SPI rates with SFDP-derived NOR geometry
+
+See the [combined mode API](combinations.md). Runtime qualification is deferred.

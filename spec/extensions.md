@@ -6,7 +6,7 @@ Set flash_enabled on the target and use mode 0 for byte commands. Supported opco
 
 ## Integration limits
 
-Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming.
+Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data.
 
 Use the updated sim/spi_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 
@@ -30,3 +30,8 @@ See the [profile API and configuration](profiles.md). Runtime qualification is d
 ## Independent NOR address, dummy and payload phases
 
 See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.
+
+
+## Phase-specific SPI rates with SFDP-derived NOR geometry
+
+See the [combined mode API](combinations.md). Runtime qualification is deferred.
