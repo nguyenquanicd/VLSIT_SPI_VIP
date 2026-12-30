@@ -2,8 +2,8 @@
   "id": "007",
   "tag": "spi",
   "protocol": "SPI / QSPI / OSPI",
-  "scope": "Mode 0, MSB first, 8-bit full-duplex SPI or half-duplex quad/octal data",
-  "deferred": "Modes 1\u20133, flash command policy and DDR",
+  "scope": "Modes 0\u20133, one/two/four/eight lanes, programmable word size and order, command-to-read turnaround and dummy clocks",
+  "deferred": "SDR only, fixed lane count per select, no device command database",
   "outputs": {
     "cs_n": 1,
     "sclk": 1,
@@ -21,5 +21,14 @@
   "qualification": "NOT_RUN",
   "approved_gates": [],
   "schema": "vlsit_preview/1",
-  "status": "UNQUALIFIED"
+  "status": "UNQUALIFIED",
+  "reference": "SPI controller profile",
+  "block_options": {
+    "opt_mode": "0",
+    "opt_lanes": "1",
+    "opt_bits_per_word": "8",
+    "opt_lsb_first": "0",
+    "opt_read_index": "'1",
+    "opt_dummy": "0"
+  }
 }

@@ -2,7 +2,7 @@
 
 **Development preview · NOT_RUN · no approved gates**
 
-Mode 0, MSB first, 8-bit full-duplex SPI or half-duplex quad/octal data. Deferred scope includes Modes 1–3, flash command policy and DDR.
+Modes 0–3, one/two/four/eight lanes, programmable word size and order, command-to-read turnaround and dummy clocks. Deferred scope includes SDR only, fixed lane count per select, no device command database.
 
 [Draft contract](spec/spi_vip_spec.md) · [Interface and transfer task](hdl/spi_if.sv) · [Active example](examples/quickstart/spi_quickstart.sv) · [Passive example](examples/passive/spi_passive.sv)
 
@@ -13,3 +13,7 @@ The sample stream is agent.monitor.samples. The item test checks constructor def
 [Checker](hdl/spi_checker.sv) · [Preview configuration](spec/vip_config.json) · [Parent catalog](https://github.com/nguyenquanicd/VLSIT_OPEN_VIP_CORE)
 
 The preview configuration documents the source interface. It has not been approved as a flow input. The self-test covers item construction only. The shared base snapshot comes from VLSIT_ASIC_VIP_DESIGN_AI_FLOW d27f1da35e6d.
+
+## Extended transfers
+
+[Block API, protocol options and limitations](spec/block_api.md) · Development source, verification deferred.

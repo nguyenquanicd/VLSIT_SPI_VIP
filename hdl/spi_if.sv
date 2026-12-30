@@ -35,4 +35,5 @@ interface spi_if(input logic clk, rst_n);
     input rst_n, cs_n, sclk, dq_out, dq_oe, dq_in;
   endclocking
   spi_checker u_checker (.*);
+  `include "spi_block.svh"
 endinterface
