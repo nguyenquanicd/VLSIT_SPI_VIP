@@ -22,7 +22,13 @@ class spi_driver extends uvm_driver #(spi_item);
           do cfg.vif.tick(); while(cfg.vif.rst_n!==1);
           fork
             begin
-              if(req.extended_mode)
+              if(req.inj!=spi_item::NO_FAULT) begin
+                cfg.vif.idle();
+                req.exp_chk_id=spi_chk_pkg::CHECK_ID;
+                cfg.vif.cs_n=0; cfg.vif.sclk='x;
+                cfg.vif.tick();
+                cfg.vif.idle();
+              end else if(req.extended_mode)
                 cfg.vif.transfer_block(req.opt_mode, req.opt_lanes, req.opt_bits_per_word, req.opt_lsb_first, req.opt_read_index, req.opt_dummy,
                                        req.words,req.masks,req.responses,req.status);
               else cfg.vif.transfer(req.data, req.width_sel, req.read_en, req.result);

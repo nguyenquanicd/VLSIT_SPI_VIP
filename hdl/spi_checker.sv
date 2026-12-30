@@ -12,4 +12,6 @@ interface spi_checker(
     !cs_n |-> !$isunknown({sclk,dq_oe})) else $error(spi_chk_pkg::CHECK_ID);
   c_spi_activity: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
     !cs_n && $rose(sclk));
-endinterface
+  c_spi_fault_condition: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
+     (!cs_n));
+ endinterface

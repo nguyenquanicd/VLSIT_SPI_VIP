@@ -40,5 +40,18 @@
   "peer_features": "NOR program and erase protection with sticky status",
   "peer_constraints": "Default status and clear opcodes are 70h and 50h. Configure them for the part and avoid collisions with registered commands.",
   "decoder": "Chip-select frames with per-phase formats",
-  "decoder_config": "Set monitor_mode, monitor_lanes, monitor_lsb and monitor_ddr. For mixed commands populate phases with lanes, bytes, dummy_edges, ddr and lsb in bus order. Zero bytes extends the final phase through CS release."
+  "decoder_config": "Set monitor_mode, monitor_lanes, monitor_lsb and monitor_ddr. For mixed commands populate phases with lanes, bytes, dummy_edges, ddr and lsb in bus order. Zero bytes extends the final phase through CS release.",
+  "stimulus_classes": [
+    "spi_block_seq",
+    "spi_serial_seq",
+    "spi_dual_seq",
+    "spi_quad_seq",
+    "spi_octal_seq",
+    "spi_turnaround_seq",
+    "spi_error_seq"
+  ],
+  "observed_coverpoints": [
+    "valid_bits"
+  ],
+  "injection": "UNKNOWN_CLOCK"
 }
