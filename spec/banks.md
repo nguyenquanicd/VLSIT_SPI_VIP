@@ -44,3 +44,7 @@ endtask
 Set monitor_nor, monitor_four_byte, monitor_bank_read, monitor_bank_select, monitor_erase and monitor_mode on spi_cfg to match the profile. Leave phases empty. The decoder infers single and quad widths from the opcode and skips fast-read dummy clocks. A bank write invalidates the cached bank. The next bank read supplies the high byte. Consume nor_address only when nor_address_valid is set. Explicit phase plans take precedence for custom commands.
 
 Runtime qualification remains pending.
+
+## Interruptible NOR operations
+
+See [program and erase suspend, reads and resume](suspend.md).

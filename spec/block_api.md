@@ -50,3 +50,7 @@ See the [combined mode API](combinations.md). Runtime qualification is deferred.
 ## NOR program and erase protection with sticky status
 
 See the [peer and monitor API](peer_modes.md). Runtime qualification is deferred.
+
+## Interruptible NOR operations
+
+See [program and erase suspend, reads and resume](suspend.md).

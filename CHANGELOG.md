@@ -74,3 +74,7 @@ See [timing, ownership and UVM example](spec/serial_timing.md).
 ## Banked NOR
 
 See [bank selection, transfer splitting and passive decoding](spec/banks.md).
+
+## Interruptible NOR operations
+
+See [program and erase suspend, reads and resume](spec/suspend.md).

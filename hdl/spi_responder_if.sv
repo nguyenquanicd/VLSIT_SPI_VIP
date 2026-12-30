@@ -157,6 +157,49 @@ interface spi_responder_if  (
   endfunction
   bit [23:0] jedec_id=24'hef4018;
   realtime busy_until=0,program_ns=50000,erase_ns=1000000;
+  // Optional deferred NOR policy. The active operation owns its absolute
+  // range even if software changes banks during a suspended read.
+  bit suspend_enabled,suspended,pending_array,pending_erase;
+  byte unsigned suspend_opcode=8'h75,resume_opcode=8'h7a;
+  realtime remaining_ns;
+  longint unsigned pending_base,pending_span;
+  byte unsigned staged[longint unsigned];
+
+  function automatic void cancel_array();
+    pending_array=0; suspended=0; pending_erase=0;
+    remaining_ns=0; busy_until=0; staged.delete();
+  endfunction
+  function automatic void finish_array();
+    longint unsigned remove_keys[$];
+    if(!pending_array || suspended || $realtime<busy_until) return;
+    if(pending_erase) begin
+      foreach(storage[k]) if(k>=pending_base && k-pending_base<pending_span)
+        remove_keys.push_back(k);
+      foreach(remove_keys[i]) storage.delete(remove_keys[i]);
+    end else begin
+      foreach(staged[k]) storage[k]=staged[k];
+    end
+    cancel_array();
+  endfunction
+  always @(posedge clk) if(rst_n===1) finish_array();
+
+  function automatic void start_array(input bit erase_op,
+      input longint unsigned base,span,input realtime duration);
+    pending_base=base; pending_span=span;
+    pending_erase=erase_op; pending_array=1; write_enabled=0;
+    busy_until=$realtime+(suspend_enabled?duration:0);
+    finish_array();
+    if(!suspend_enabled) busy_until=$realtime+duration;
+  endfunction
+  function automatic void stage_byte(input longint unsigned a,input byte unsigned value);
+    if(!staged.exists(a)) staged[a]=storage.exists(a)?storage[a]:8'hff;
+    staged[a]&=value;
+  endfunction
+  function automatic byte unsigned array_byte(input longint unsigned a);
+    if(a>=64'h10000000000 || (capacity_bytes && a>=capacity_bytes)) return 8'hff;
+    if(suspended && a>=pending_base && a-pending_base<pending_span) return 8'hff;
+    return storage.exists(a)?storage[a]:8'hff;
+  endfunction
   function automatic longint unsigned address_of(packet tr);
     longint unsigned a;
     a=0;
@@ -165,17 +208,18 @@ interface spi_responder_if  (
   endfunction
   function automatic byte unsigned lookup(packet tr,int phase_no);
     longint unsigned a;
+    finish_array();
     if(phase_no==0) return 8'hff;
     if(bank_enabled && tr.data[0][7:0]==bank_read_opcode) return current_bank;
     if(tr.data[0][7:0]==flag_status_opcode)
-      return {$realtime>=busy_until,1'b0,erase_error,program_error,4'b0};
+      return {$realtime>=busy_until,suspended && pending_erase,erase_error,program_error,1'b0,suspended && !pending_erase,2'b0};
     if(operations.exists(tr.data[0][7:0])) begin
       operation_t op;
       op=operations[tr.data[0][7:0]];
       if(op.program_data || phase_no<=op.address_bytes || $realtime<busy_until) return '1;
       a=custom_address(tr,op)+phase_no-1-op.address_bytes;
       if(a>=64'h10000000000 || (capacity_bytes && a>=capacity_bytes)) return 8'hff;
-        return storage.exists(a)?storage[a]:'1;
+        return array_byte(a);
     end
     case(tr.data[0][7:0])
       8'h5a: begin
@@ -189,7 +233,7 @@ interface spi_responder_if  (
         if(phase_no<turnaround || $realtime<busy_until) return 8'hff;
         a=address_of(tr)+phase_no-turnaround;
         if(a>=64'h10000000000 || (capacity_bytes && a>=capacity_bytes)) return 8'hff;
-        return storage.exists(a)?storage[a]:8'hff;
+        return array_byte(a);
       end
       default:return 8'hff;
     endcase
@@ -198,8 +242,24 @@ interface spi_responder_if  (
     longint unsigned a,base;
     int unsigned addr_len;
     byte unsigned op;
-    if(!tr.data.size() || $realtime<busy_until) return;
+    finish_array();
+    if(!tr.data.size()) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
+    if(suspend_enabled && tr.data.size()==1) begin
+      if(op==suspend_opcode) begin
+        if(pending_array && !suspended) begin
+          remaining_ns=busy_until-$realtime; suspended=1; busy_until=0;
+        end
+        return;
+      end
+      if(op==resume_opcode) begin
+        if(suspended) begin
+          busy_until=$realtime+remaining_ns; suspended=0; write_enabled=0;
+        end
+        return;
+      end
+    end
+    if($realtime<busy_until) return;
     if(bank_enabled && op==bank_write_opcode) begin
       if(tr.data.size()==2 && (!bank_needs_wren || write_enabled)) begin
         current_bank=tr.data[1][7:0];
@@ -208,13 +268,24 @@ interface spi_responder_if  (
       return;
     end
     if(op==clear_flags_opcode) begin erase_error=0; program_error=0; return; end
+    if(suspended) begin
+      // Allow bank register access but never overwrite the parked operation.
+      if(op==8'h06 && bank_enabled && bank_needs_wren) write_enabled=1;
+      if(op==8'h04) write_enabled=0;
+      if(erase_bytes.exists(op) || op inside {8'h20,8'h60,8'hc7}) begin
+        erase_error=1; write_enabled=0;
+      end else if(op inside {8'h02,8'h32} ||
+                  (operations.exists(op) && operations[op].program_data)) begin
+        program_error=1; write_enabled=0;
+      end
+      return;
+    end
     if(erase_bytes.exists(op)) begin
       int unsigned span;
       if(!write_enabled || tr.data.size()!=1+addr_len) return;
       span=erase_bytes[op]; a=address_of(tr); base=a-a%span;
       if(locked_range(base,span)) begin erase_error=1; write_enabled=0; return; end
-      foreach(storage[k]) if(k>=base && k-base<span) storage.delete(k);
-      write_enabled=0; busy_until=$realtime+erase_ns; return;
+      start_array(1,base,span,erase_ns); return;
     end
     if(operations.exists(op)) begin
       operation_t cfg;
@@ -224,10 +295,9 @@ interface spi_responder_if  (
         if(locked_range(base,page_size)) begin program_error=1; write_enabled=0; return; end
         for(int i=1+cfg.address_bytes;i<tr.data.size();i++) begin
           if(capacity_bytes && a>=capacity_bytes) break;
-          if(!storage.exists(a)) storage[a]='1;
-          storage[a]&=tr.data[i][7:0]; a=base+(a+1)%page_size;
+          stage_byte(a,tr.data[i][7:0]); a=base+(a+1)%page_size;
         end
-        write_enabled=0; busy_until=$realtime+program_ns;
+        start_array(0,base,page_size,program_ns);
       end
       return;
     end
@@ -241,21 +311,19 @@ interface spi_responder_if  (
         if(locked_range(base,page_size)) begin program_error=1; write_enabled=0; return; end
         for(int i=addr_len+1;i<tr.data.size();i++) begin
           if(capacity_bytes && a>=capacity_bytes) break;
-          if(!storage.exists(a)) storage[a]='1;
-          storage[a]&=tr.data[i][7:0];
+          stage_byte(a,tr.data[i][7:0]);
           a=base+(a+1)%page_size;
         end
-        busy_until=$realtime+program_ns; write_enabled=0;
+        start_array(0,base,page_size,program_ns);
       end
       8'h20: if(write_enabled && tr.data.size()==addr_len+1) begin
         a=address_of(tr); base=a-a%sector_size;
         if(locked_range(base,sector_size)) begin erase_error=1; write_enabled=0; return; end
-        for(int j=0;j<sector_size;j++) storage.delete(base+j);
-        busy_until=$realtime+erase_ns; write_enabled=0;
+        start_array(1,base,sector_size,erase_ns);
       end
       8'hc7,8'h60:if(write_enabled) begin
         if(protected_sector.num()) begin erase_error=1; write_enabled=0; return; end
-        storage.delete(); write_enabled=0; busy_until=$realtime+erase_ns;
+        start_array(1,0,64'h10000000000,erase_ns);
       end
     endcase
   endfunction
@@ -400,6 +468,7 @@ interface spi_responder_if  (
       disable fork;
       idle();
       current_bank=0; write_enabled=0;
+      if(pending_array) cancel_array();
       reset_epoch++;
       if(flush_on_reset) discard_queued();
     end

@@ -187,3 +187,59 @@ task automatic bank_transfer(input bit [1:0] mode,input bit four_byte,
     completed+=chunk; cursor+=chunk; remaining-=chunk;
   end
 endtask
+
+
+// Launch on the currently selected bank without consuming the busy interval.
+task automatic nor_launch(input bit [1:0] mode,input bit four_byte,
+    input bit [31:0] address,input bit erase_en,quad,input int unsigned unit_bytes,
+    input byte unsigned erase_op,input logic [7:0] payload[$],
+    input int unsigned polls,output int status);
+  logic [7:0] empty[$],sample_q[$],header[$];
+  int n;
+  status=1; n=four_byte?4:3;
+  if(!polls || !unit_bytes || (!four_byte && address[31:24]) ||
+     ((64'd1<<(8*n))%unit_bytes)) return;
+  if(erase_en) begin
+    if(payload.size() || address%unit_bytes) return;
+  end else begin
+    if(!payload.size() || payload.size()>unit_bytes-address%unit_bytes) return;
+    foreach(payload[i]) if($isunknown(payload[i])) return;
+  end
+  nor_wait(mode,polls,status); if(status) return;
+  nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+  sample_q='{8'h00};
+  nor_frame(mode,'{8'h05},1,1,0,sample_q,status); if(status) return;
+  if(sample_q[0][1:0]!==2'b10) begin status=4; return; end
+  header.push_back(erase_en?erase_op:(quad?8'h32:8'h02));
+  for(int i=n-1;i>=0;i--) header.push_back(address[8*i+:8]);
+  nor_frame(mode,header,0,quad?4:1,0,payload,status);
+endtask
+
+// Action 0 samples status, 1 suspends, 2 resumes, 3 resumes and waits.
+task automatic nor_control(input bit [1:0] mode,action,
+    input byte unsigned pause_op,resume_op,flag_op,input int unsigned polls,
+    output logic [7:0] flags,output int status);
+  logic [7:0] empty[$],sample_q[$];
+  status=1; flags='x;
+  if(!polls || pause_op==resume_op || pause_op==flag_op || resume_op==flag_op) return;
+  if(action!=0) begin
+    nor_frame(mode,'{(action==1?pause_op:resume_op)},0,1,0,empty,status);
+    if(status) return;
+  end
+  sample_q='{8'h00};
+  repeat(polls) begin
+    nor_frame(mode,'{flag_op},1,1,0,sample_q,status);
+    if(status) return;
+    flags=sample_q[0];
+    if($isunknown(flags)) begin status=4; return; end
+    if(flags[5:4]!=0) begin status=5; return; end
+    if(flags[6] && flags[2]) begin status=4; return; end
+    case(action)
+      0:return;
+      1:if(flags[7] && (flags[6]^flags[2])) return;
+      2:if(!flags[6] && !flags[2]) return;
+      3:if(flags[7] && !flags[6] && !flags[2]) return;
+    endcase
+  end
+  status=3;
+endtask
