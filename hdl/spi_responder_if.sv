@@ -249,9 +249,67 @@ interface spi_responder_if  (
     dq_out=0; dq_oe=0;
   endtask
 
+  typedef spi_service_types::phase_t phase_t;
+  typedef phase_t plan_t[$];
+  mailbox #(plan_t) plans=new();
+
+  task automatic post_phases(input plan_t plan);
+    if(!plan.size()) $fatal(1,"Empty SPI plan");
+    foreach(plan[i]) if(!(plan[i].lanes inside {1,2,4,8}))
+      $fatal(1,"Invalid SPI lane count");
+    plans.put(plan);
+  endtask
+
+  task automatic respond_phases(input plan_t plan);
+    packet q;
+    bit complete;
+    q=new(); q.meta=mode; complete=0; dq_oe=0;
+    fork
+      begin
+        foreach(plan[i]) begin
+          int width;
+          width=plan[i].lanes;
+          dq_oe=0;
+          repeat(plan[i].dummy_edges) @(sclk);
+          for(int j=0;j<plan[i].bytes.size();j++) begin
+            logic [7:0] octet;
+            octet=0;
+            for(int k=0;k<8;k+=width) begin
+              int offset;
+              offset=plan[i].lsb?k:8-width-k;
+              if(!plan[i].ddr && mode[0]) @(sclk);
+              if(plan[i].read_en) begin
+                dq_oe=width==1?2:(1<<width)-1;
+                dq_out=(plan[i].bytes[j]>>offset)<<(width==1?1:0);
+              end else dq_oe=0;
+              @(sclk);
+              for(int bit_no=0;bit_no<width;bit_no++) begin
+                octet[offset+bit_no]=plan[i].read_en?
+                  dq_out[width==1?1:bit_no]:dq_in[bit_no];
+              end
+              @(posedge clk);
+              if(!plan[i].ddr && !mode[0]) @(sclk);
+            end
+            q.data.push_back(octet);
+            q.mask.push_back(plan[i].read_en?'hff:0);
+            q.side.push_back(i); q.count++;
+          end
+        end
+        dq_oe=0; complete=1;
+        forever begin @(sclk); if(cs_n===0) q.code=2; end
+      end
+      @(posedge cs_n);
+    join_any
+    disable fork;
+    if(!complete) q.code=1;
+    idle(); notify_request(q);
+  endtask
+
   task automatic respond();
     packet q,r;
+    plan_t plan;
     wait(cs_n===0);
+    if(plans.try_get(plan)) begin respond_phases(plan); return; end
     q=new(); if(flash_enabled) r=new(); else next_reply(r);
     fork
       begin
@@ -343,6 +401,8 @@ interface spi_responder_if  (
   endtask
   function automatic void discard_queued();
     packet old;
+    plan_t old_plan;
+    while(plans.try_get(old_plan)) begin end
     by_key.delete();
     while(requests.try_get(old)) begin end
     while(replies.try_get(old)) begin end

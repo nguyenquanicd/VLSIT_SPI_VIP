@@ -29,3 +29,8 @@ Each service uses the existing active driver's hooks and watchdog. Configure all
 
 
 Runtime qualification remains deferred.
+
+
+## SPI mixed-rate phase plans
+
+See [timing, ownership and UVM example](serial_timing.md).

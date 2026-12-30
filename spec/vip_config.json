@@ -61,5 +61,6 @@
   ],
   "monitor_extension": "Phase completion and bit tails",
   "responder_api": "post_key",
-  "responder_policy": "Opcode-specific payloads"
+  "responder_policy": "Opcode-specific payloads",
+  "serial_timing": "SPI mixed-rate phase plans"
 }

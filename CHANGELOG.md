@@ -64,3 +64,8 @@ Runtime qualification remains deferred.
 In generic mode a normal response is selected at CS assertion. The first received byte selects an optional override starting at byte index one. Include the opcode slot in the override. With blocking_reply enabled preload the initial response too. Flash mode uses the built-in operation table independently.
 
 See [response policy and reset behavior](spec/responder.md).
+
+
+## SPI mixed-rate phase plans
+
+See [timing, ownership and UVM example](spec/serial_timing.md).

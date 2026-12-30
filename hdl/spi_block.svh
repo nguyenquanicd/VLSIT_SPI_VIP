@@ -82,6 +82,9 @@ task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output in
         if(phases[i].read_en) for(int l=0;l<lane_count;l++)
           phases[i].bytes[j][index+l]=dq_in[lane_count==1?1:l];
         sclk=!sclk;
+        // Retain this symbol through the monitor sample before launching
+        // a new DDR symbol or changing ownership at a phase boundary.
+        sample_edge();
         if(!phases[i].ddr && !mode[0]) begin tick(); sclk=!sclk; end
       end
     end

@@ -156,6 +156,14 @@ class spi_monitor extends uvm_monitor;
     frame=null; last_sclk=0;
   endfunction
 
+  bit skip_trailing,skip_launch;
+  function void advance_phase();
+    while(phase_index<cfg.phases.size() && !dummy && !cfg.phases[phase_index].bytes) begin
+      phase_index++;
+      if(phase_index<cfg.phases.size()) dummy=cfg.phases[phase_index].dummy_edges;
+    end
+    skip_launch=cfg.monitor_mode[0];
+  endfunction
   function void decode_step(spi_sample p);
 
     bit transition,leading,ddr,lsb;
@@ -164,7 +172,7 @@ class spi_monitor extends uvm_monitor;
     if(p.cs_n!==0) begin
       if(frame!=null) begin
         frame.malformed|=(!cfg.allow_partial_byte && position!=0) ||
-          (phase_index<cfg.phases.size()) || p.cs_n!==1;
+          (phase_index<cfg.phases.size()) || skip_trailing || p.cs_n!==1;
         publish(frame); frame=null;
       end
       return;
@@ -173,11 +181,13 @@ class spi_monitor extends uvm_monitor;
       frame=begin_transfer("cs");
       phase_index=0; byte_index=0; position=0;
       dummy=cfg.phases.size()?cfg.phases[0].dummy_edges:0;
+      skip_trailing=0; advance_phase();
       return;
     end
     if($isunknown(p.sclk)) begin frame.malformed=1; return; end
     if(!transition) return;
-    if(dummy>0) begin dummy--; return; end
+    if(skip_trailing) begin skip_trailing=0; return; end
+    if(dummy>0) begin dummy--; if(!dummy) advance_phase(); return; end
     leading=p.sclk!==cfg.monitor_mode[1];
     width=cfg.monitor_lanes; ddr=cfg.monitor_ddr; lsb=cfg.monitor_lsb;
     if(phase_index<cfg.phases.size()) begin
@@ -185,9 +195,14 @@ class spi_monitor extends uvm_monitor;
       lsb=cfg.phases[phase_index].lsb;
     end
     if(!(width inside {1,2,4,8})) begin terminate_partial(0); return; end
-    if(!ddr && leading==cfg.monitor_mode[0]) return;
+    if(!ddr && !cfg.phases.size() && leading==cfg.monitor_mode[0]) return;
     if(cfg.phases.size() && phase_index>=cfg.phases.size()) begin
       frame.malformed=1; frame.reason="extra phase data";
+    end
+    if(!ddr && cfg.phases.size()) begin
+      if(skip_launch) begin skip_launch=0; return; end
+      skip_launch=cfg.monitor_mode[0];
+      skip_trailing=!cfg.monitor_mode[0];
     end
     index=lsb?position:8-position-width;
     if(!position) begin
@@ -204,7 +219,7 @@ class spi_monitor extends uvm_monitor;
       if(phase_index<cfg.phases.size() && byte_index==cfg.phases[phase_index].bytes) begin
         byte_index=0; phase_index++;
         dummy=phase_index<cfg.phases.size()?cfg.phases[phase_index].dummy_edges:0;
-        if(!ddr && !cfg.monitor_mode[0]) dummy++;
+        advance_phase();
       end
     end
   endfunction

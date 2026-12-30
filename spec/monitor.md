@@ -38,3 +38,8 @@ Design reference — SPI SDR/DDR and generic NOR stimulus profile. Runtime quali
 ## Phase completion and bit tails
 
 With a configured phase list, missing phases and extra sampled data mark the transaction malformed. For unphased bit-oriented transfers set allow_partial_byte to accept a short final byte. valid_bits counts meaningful data bits. An unknown clock during chip selection is malformed.
+
+
+## SPI mixed-rate phase plans
+
+See [timing, ownership and UVM example](serial_timing.md).

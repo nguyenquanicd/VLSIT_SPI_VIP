@@ -11,6 +11,16 @@ class spi_cfg extends uvm_object;
   int unsigned monitor_lanes=1;
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;
+  function void set_plan(input bit [1:0] clock_mode,input spi_service_types::phase_t plan[$]);
+    monitor_phase_t entry;
+    monitor_mode=clock_mode;
+    phases.delete();
+    foreach(plan[i]) begin
+      entry.lanes=plan[i].lanes; entry.bytes=plan[i].bytes.size();
+      entry.dummy_edges=plan[i].dummy_edges; entry.ddr=plan[i].ddr;
+      entry.lsb=plan[i].lsb; phases.push_back(entry);
+    end
+  endfunction
   virtual function void validate();
     if(vif==null || !max_cycles || !(mode inside {UVM_ACTIVE,UVM_PASSIVE})
        || !(monitor_lanes inside {1,2,4,8}))
