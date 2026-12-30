@@ -20,3 +20,8 @@ Opt-in serial NOR policy and sampled DQS training. See [integration notes](spec/
 ## SFDP image streaming and NOR opcode remapping
 
 See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.
+
+
+## Independent NOR address, dummy and payload phases
+
+See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.

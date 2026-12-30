@@ -22,7 +22,7 @@ Use lane counts 1, 2, 4 or 8. Preload before CS. Mode bit 0 selects CPHA. CPOL f
 
 ## Limits
 
-The caller supplies the SFDP image and device geometry. An alias inherits the entire command format. See [extension API](extensions.md) for details. No qualification results.
+Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
@@ -39,3 +39,8 @@ Use standalone interface tasks only with the corresponding driver quiescent, res
 ## SFDP image streaming and NOR opcode remapping
 
 See the [profile API and configuration](profiles.md). Runtime qualification is deferred.
+
+
+## Independent NOR address, dummy and payload phases
+
+See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.

@@ -42,6 +42,25 @@ interface spi_responder_if  (
   bit flash_enabled=0,write_enabled=0,four_byte=0;
   byte unsigned storage[int unsigned];
   byte unsigned sfdp[int unsigned];
+  typedef struct {
+    int unsigned address_bytes,dummy_clocks,address_lanes,payload_lanes;
+    bit program_data;
+    int unsigned base;
+  } operation_t;
+  operation_t operations[byte unsigned];
+  function automatic void define_operation(input byte unsigned opcode,
+      input int unsigned address_bytes,dummy_clocks,address_lanes,payload_lanes,
+      input bit program_data,input int unsigned base);
+    if(address_bytes>4 || !(address_lanes inside {1,2,4,8}) ||
+       !(payload_lanes inside {1,2,4,8})) $fatal(1,"SPI phase definition");
+    operations[opcode]='{address_bytes,dummy_clocks,address_lanes,payload_lanes,program_data,base};
+  endfunction
+  function automatic int unsigned custom_address(input packet q,input operation_t op);
+    int unsigned a;
+    a=0;
+    for(int k=1;k<=op.address_bytes;k++) a=(a<<8)|q.data[k][7:0];
+    return op.base+a;
+  endfunction
   byte unsigned aliases[byte unsigned];
   function automatic int load_sfdp(input string filename);
     int fd,v,n;
@@ -63,6 +82,13 @@ interface spi_responder_if  (
   function automatic byte unsigned lookup(packet tr,int phase_no);
     int unsigned a;
     if(phase_no==0) return 8'hff;
+    if(operations.exists(tr.data[0][7:0])) begin
+      operation_t op;
+      op=operations[tr.data[0][7:0]];
+      if(op.program_data || phase_no<=op.address_bytes || $realtime<busy_until) return '1;
+      a=custom_address(tr,op)+phase_no-1-op.address_bytes;
+      return storage.exists(a)?storage[a]:'1;
+    end
     case(tr.data[0][7:0])
       8'h5a: begin
         if(phase_no<4) return '1;
@@ -84,6 +110,19 @@ interface spi_responder_if  (
     byte unsigned op;
     if(!tr.data.size() || $realtime<busy_until) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
+    if(operations.exists(op)) begin
+      operation_t cfg;
+      cfg=operations[op];
+      if(cfg.program_data && write_enabled && tr.data.size()>1+cfg.address_bytes) begin
+        a=custom_address(tr,cfg); base=a-a%page_size;
+        for(int i=1+cfg.address_bytes;i<tr.data.size();i++) begin
+          if(!storage.exists(a)) storage[a]='1;
+          storage[a]&=tr.data[i][7:0]; a=base+(a+1)%page_size;
+        end
+        write_enabled=0; busy_until=$realtime+program_ns;
+      end
+      return;
+    end
     case(op)
       8'h06:write_enabled=1;
       8'h04:write_enabled=0;
@@ -132,7 +171,12 @@ interface spi_responder_if  (
               turnaround=(four_byte && q.data[0]!=8'h5a)?5:4;
               dummy_edges=q.data[0] inside {8'h0b,8'h6b,8'h5a}?16:0;
             end
-            if(phase_no>=turnaround && phase_no && q.data[0] inside {8'h6b,8'h32}) lanes=4;
+            if(phase_no && operations.exists(q.data[0][7:0])) begin
+              operation_t op;
+              op=operations[q.data[0][7:0]];
+              turnaround=1+op.address_bytes; dummy_edges=2*op.dummy_clocks;
+              lanes=phase_no<turnaround?op.address_lanes:op.payload_lanes;
+            end else if(phase_no>=turnaround && phase_no && q.data[0] inside {8'h6b,8'h32}) lanes=4;
           end
           reply_byte=flash_enabled?lookup(q,phase_no):r.word(phase_no);
           n=8/lanes; v=0;
@@ -143,7 +187,9 @@ interface spi_responder_if  (
             if(!ddr && mode[0]) @(sclk);
             idx=lsb_first?k*lanes:8-(k+1)*lanes;
             dq_oe=lanes==1?2:(phase_no>=turnaround?(1<<lanes)-1:0);
-            if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
+            if(flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
+              if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
+            end else if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
             @(sclk); v|=(dq_in & ((1<<lanes)-1))<<idx;
             if(!ddr && !mode[0] && k!=n-1) @(sclk);

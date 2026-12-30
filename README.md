@@ -26,7 +26,7 @@ Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and
 
 Use exchange_phases(header,command_width,data_width,ddr,gap_edges,payload,reading) for a mode-0 SDR header followed by SDR or DDR payload. Set target turnaround and lane counts to match.
 
-**Current limits** — The caller supplies the SFDP image and device geometry. An alias inherits the entire command format.
+**Current limits** — Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming.
 
 
 ## Extended profile
@@ -37,3 +37,8 @@ Use exchange_phases(header,command_width,data_width,ddr,gap_edges,payload,readin
 ## SFDP image streaming and NOR opcode remapping
 
 See the [profile API and configuration](spec/profiles.md). Runtime qualification is deferred.
+
+
+## Independent NOR address, dummy and payload phases
+
+See the [advanced mode API and configuration](spec/modes.md). Runtime qualification is deferred.

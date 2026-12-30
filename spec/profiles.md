@@ -6,7 +6,7 @@ Set flash_enabled and call load_sfdp with a binary image. A negative result mean
 
 ## Integration
 
-The caller supplies the SFDP image and device geometry. An alias inherits the entire command format.
+Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming.
 
 Use sim/spi_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
 
@@ -19,3 +19,8 @@ See [earlier extensions](extensions.md), [responder](responder.md) and [transfer
 ## Status
 
 Design reference — SPI SDR/DDR and generic NOR stimulus profile. Runtime qualification is NOT_RUN. Stimulus policies cannot serve as independent RTL DUTs.
+
+
+## Independent NOR address, dummy and payload phases
+
+See the [advanced mode API and configuration](modes.md). Runtime qualification is deferred.

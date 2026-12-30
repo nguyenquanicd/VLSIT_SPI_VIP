@@ -3,7 +3,7 @@
   "tag": "spi",
   "protocol": "SPI / QSPI / OSPI",
   "scope": "Modes 0\u20133, one/two/four/eight lanes, programmable word size and order, command-to-read turnaround and dummy clocks",
-  "deferred": "The caller supplies the SFDP image and device geometry. An alias inherits the entire command format.",
+  "deferred": "Command formats, actual density and SFDP contents are part-specific. The configurable policy models memory reads and NOR programming.",
   "outputs": {
     "cs_n": 1,
     "sclk": 1,
@@ -34,5 +34,6 @@
   "responder": "Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and optional double-edge transfers",
   "role_extension": "Multi-lane responder and DDR phase engine",
   "extensions": "Opt-in serial NOR policy and sampled DQS training",
-  "profile": "SFDP image streaming and NOR opcode remapping"
+  "profile": "SFDP image streaming and NOR opcode remapping",
+  "advanced_modes": "Independent NOR address, dummy and payload phases"
 }
