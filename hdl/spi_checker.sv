@@ -1,4 +1,4 @@
-module spi_checker(
+interface spi_checker(
   input logic clk,
   input logic rst_n,
   input logic cs_n,
@@ -12,4 +12,4 @@ module spi_checker(
     !cs_n |-> !$isunknown({sclk,dq_oe})) else $error(spi_chk_pkg::CHECK_ID);
   c_spi_activity: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
     !cs_n && $rose(sclk));
-endmodule
+endinterface
