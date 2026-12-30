@@ -3,5 +3,20 @@ class spi_cfg extends uvm_object;
   virtual spi_if vif;
   uvm_active_passive_enum mode=UVM_PASSIVE;
   int unsigned max_cycles=200000;
+
+  typedef struct {int unsigned lanes,bytes,dummy_edges; bit ddr,lsb;} monitor_phase_t;
+  monitor_phase_t phases[$];
+  bit [1:0] monitor_mode;
+  bit monitor_ddr,monitor_lsb;
+  int unsigned monitor_lanes=1;
+  int unsigned drain_time_ns=0,decode_limit=200000;
+  bit trace_en=0,en_monitor_ap=1,en_cov=1;
+  virtual function void validate();
+    if(vif==null || !max_cycles || !(mode inside {UVM_ACTIVE,UVM_PASSIVE})
+       || !(monitor_lanes inside {1,2,4,8}))
+      `uvm_fatal("SPI_VIP_CFG","Invalid interface, mode, watchdog or decoder format")
+    foreach(phases[i]) if(!(phases[i].lanes inside {1,2,4,8}))
+      `uvm_fatal("SPI_VIP_CFG","Invalid phase width")
+  endfunction
   function new(string name="spi_cfg"); super.new(name); endfunction
 endclass
