@@ -10,3 +10,8 @@ Modes 0–3, one/two/four/eight lanes, programmable word size and order, command
 ## Responder extension
 
 Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and optional double-edge transfers. [Integration and limitations](spec/responder.md). Verification deferred.
+
+
+## Unreleased extended profile
+
+Opt-in serial NOR policy and sampled DQS training. See [integration notes](spec/extensions.md).

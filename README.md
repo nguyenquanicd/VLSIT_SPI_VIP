@@ -26,4 +26,9 @@ Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and
 
 Use exchange_phases(header,command_width,data_width,ddr,gap_edges,payload,reading) for a mode-0 SDR header followed by SDR or DDR payload. Set target turnaround and lane counts to match.
 
-**Current limits** — No built-in flash command sets, DQS calibration or storage models.
+**Current limits** — Generic NOR stimulus only. No vendor-specific command guarantee. Never use this storage policy as independent RTL evidence.
+
+
+## Extended profile
+
+[Opt-in serial NOR policy and sampled DQS training](spec/extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.

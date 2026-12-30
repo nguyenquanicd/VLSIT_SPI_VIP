@@ -22,11 +22,15 @@ Use lane counts 1, 2, 4 or 8. Preload before CS. Mode bit 0 selects CPHA. CPOL f
 
 ## Limits
 
-Opcode table is supplied by the user. No vendor flash state machine. This source has no qualification evidence. It is stimulus and observation infrastructure. An external independent RTL implementation remains necessary for qualification.
-
+Generic NOR stimulus only. No vendor-specific command guarantee. Never use this storage policy as independent RTL evidence. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
 Use exchange_phases(header,command_width,data_width,ddr,gap_edges,payload,reading) for a mode-0 SDR header followed by SDR or DDR payload. Set target turnaround and lane counts to match.
 
 Use standalone interface tasks only with the corresponding driver quiescent, reset released and an external timeout. Do not run a second service loop on the same pins.
+
+
+## Extended profile
+
+[Opt-in serial NOR policy and sampled DQS training](extensions.md). The extended profile documents optional modes beyond the baseline above. Verification is deferred.
