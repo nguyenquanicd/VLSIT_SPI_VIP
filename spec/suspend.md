@@ -48,3 +48,7 @@ Runtime qualification is deferred.
 ## Nested NOR operations
 
 See [suspended parents, bank isolation and nested writes](nesting.md).
+
+## NOR protection
+
+See [register-controlled protection](protection.md) for absolute and complemented regions, masked writes and freeze behavior.

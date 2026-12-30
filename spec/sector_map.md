@@ -44,3 +44,7 @@ Set p_execute_plan to one for execution. Configure the actual three-byte or four
 p_polls limits each busy wait. p_flag_op selects the profile flag-status read, with error bits 5 and 4. Zero disables that check. Clear existing sticky flags before starting. WEL must set before each erase and clear on completion. Status 0 means the requested operation completed, 1 indicates geometry, input or plan rejection, 3 a busy timeout, 4 an unexpected readback and 5 a flag error. p_completed counts the successfully acknowledged prefix in bytes. A later failure cannot undo earlier erases. An interrupted command may have modified storage even when excluded from that count.
 
 The controller does not infer write protection or timing from the sector map. Configure these separately and size the UVM watchdog for all frames. Runtime qualification remains pending.
+
+## NOR protection
+
+See [register-controlled protection](protection.md) for absolute and complemented regions, masked writes and freeze behavior.

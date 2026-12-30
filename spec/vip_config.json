@@ -64,7 +64,8 @@
     "spi_nor_nested_seq",
     "spi_discover_sfdp_seq",
     "spi_detect_sfdp_seq",
-    "spi_erase_range_seq"
+    "spi_erase_range_seq",
+    "spi_nor_protection_seq"
   ],
   "monitor_extension": "Phase completion and bit tails",
   "responder_api": "post_key",

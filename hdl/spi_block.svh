@@ -451,3 +451,28 @@ task automatic erase_range(input bit [1:0] mode,input bit four_byte,banked,
     cursor+=spans[i]; completed+=spans[i];
   end
 endtask
+
+
+// Read or update an independent one-byte protection register over SDR.
+task automatic nor_protection(input bit [1:0] mode,input byte unsigned read_op,write_op,
+    input byte unsigned mask,value,input int unsigned polls,
+    output logic [7:0] prior_value,observed,output int status);
+  logic [7:0] payload[$],empty[$],desired;
+  prior_value='x; observed='x; status=1;
+  if(!polls || read_op==write_op) return;
+  nor_wait(mode,polls,status); if(status) return;
+  payload.push_back(0);
+  nor_frame(mode,'{read_op},1,1,0,payload,status); if(status) return;
+  prior_value=payload[0]; observed=prior_value;
+  if($isunknown(prior_value)) begin status=4; return; end
+  if(!mask) return;
+  desired=(prior_value & ~mask)|(value & mask);
+  if(desired==prior_value) return;
+  nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+  payload[0]=desired;
+  nor_frame(mode,'{write_op},0,1,0,payload,status); if(status) return;
+  nor_wait(mode,polls,status); if(status) return;
+  nor_frame(mode,'{read_op},1,1,0,payload,status); if(status) return;
+  observed=payload[0];
+  if(observed!==desired) status=4;
+endtask

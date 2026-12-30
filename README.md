@@ -89,3 +89,7 @@ See [suspended parents, bank isolation and nested writes](spec/nesting.md).
 ## Sector maps
 
 See [SFDP discovery and erase planning](spec/sector_map.md) for mixed-region flash, configuration reads and exact erase ranges.
+
+## NOR protection
+
+See [register-controlled protection](spec/protection.md) for absolute and complemented regions, masked writes and freeze behavior.

@@ -617,3 +617,61 @@ class spi_detect_sfdp_cmd extends spi_service_item;
   endtask
 endclass
 typedef spi_service_seq #(spi_detect_sfdp_cmd) spi_detect_sfdp_seq;
+
+
+class spi_nor_protection_cmd extends spi_service_item;
+  `uvm_object_utils(spi_nor_protection_cmd)
+  bit [1:0] p_mode; // input
+  byte unsigned p_read_op; // input
+  byte unsigned p_write_op; // input
+  byte unsigned p_mask; // input
+  byte unsigned p_value; // input
+  int unsigned p_polls; // input
+  logic [7:0] p_prior_value; // output
+  logic [7:0] p_observed; // output
+  int p_status; // output
+  function new(string name="spi_nor_protection_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_nor_protection_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_read_op=src.p_read_op;
+    p_write_op=src.p_write_op;
+    p_mask=src.p_mask;
+    p_value=src.p_value;
+    p_polls=src.p_polls;
+    p_prior_value=src.p_prior_value;
+    p_observed=src.p_observed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_nor_protection_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_read_op!==other.p_read_op) return 0;
+    if(p_write_op!==other.p_write_op) return 0;
+    if(p_mask!==other.p_mask) return 0;
+    if(p_value!==other.p_value) return 0;
+    if(p_polls!==other.p_polls) return 0;
+    if(p_prior_value!==other.p_prior_value) return 0;
+    if(p_observed!==other.p_observed) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.nor_protection(p_mode,
+      p_read_op,
+      p_write_op,
+      p_mask,
+      p_value,
+      p_polls,
+      p_prior_value,
+      p_observed,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_protection_cmd) spi_nor_protection_seq;

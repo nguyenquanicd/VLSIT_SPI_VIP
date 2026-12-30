@@ -77,10 +77,38 @@ interface spi_responder_if  (
       if(enabled) protected_sector[i]=1; else protected_sector.delete(i);
     end
   endfunction
+  // One device-defined register byte. Region limits use absolute
+  // addresses, independent of the selected command bank.
+  typedef struct {
+    longint unsigned first,limit;
+    bit complement;
+  } protection_range_t;
+  protection_range_t protection_map[byte unsigned];
+  byte unsigned protection_read_op,protection_write_op,protection_mask;
+  byte unsigned protection_value,protection_reset,freeze_mask;
+  bit protection_enabled,protection_frozen,protection_inhibit;
+  bit protection_error;
+  int unsigned rejected_protection_writes;
+  function automatic bit define_protection(input byte unsigned code,
+      input longint unsigned first,limit,input bit complement=0);
+    if(running || !capacity_bytes || capacity_bytes>64'h10000000000 ||
+       first>limit || limit>capacity_bytes) return 0;
+    protection_map[code]='{first,limit,complement};
+    return 1;
+  endfunction
+  function automatic bit register_locked(input longint unsigned base,limit);
+    protection_range_t region;
+    if(!protection_enabled) return 0;
+    if(!protection_map.exists(protection_value & protection_mask)) return 1;
+    region=protection_map[protection_value & protection_mask];
+    if(region.complement) return base<region.first || limit>region.limit;
+    return region.first<region.limit && base<region.limit && limit>region.first;
+  endfunction
   function automatic bit locked_range(input longint unsigned base,span);
     longint unsigned limit;
     limit=64'(base)+span;
     if(!span || limit>64'h10000000000 || (capacity_bytes && limit>capacity_bytes)) return 1;
+    if(register_locked(base,limit)) return 1;
     foreach(protected_sector[i]) if(64'(i)*protection_unit<limit &&
         (64'(i)+1)*protection_unit>base) return 1;
     return 0;
@@ -230,15 +258,36 @@ interface spi_responder_if  (
     for(int j=1;j<=(four_byte?4:3);j++) a=(a<<8)|tr.data[j][7:0];
     return bank_base(four_byte?4:3)+a;
   endfunction
+  function automatic bit configure_protection(input byte unsigned read_op,write_op,
+      field_mask,reset_value,input byte unsigned lock_mask=0);
+    if(running || !field_mask || (field_mask & lock_mask) || read_op==write_op ||
+       !protection_map.exists(reset_value & field_mask)) return 0;
+    for(int i=0;i<2;i++) begin
+      byte unsigned op;
+      op=i?write_op:read_op;
+      if(op inside {8'h02,8'h03,8'h04,8'h05,8'h06,8'h0b,8'h20,8'h32,8'h5a,
+                    8'h60,8'h6b,8'h9f,8'hb7,8'hc7,8'he9,flag_status_opcode,clear_flags_opcode} ||
+         operations.exists(op) || aliases.exists(op) || erase_bytes.exists(op) ||
+         (bank_enabled && op inside {bank_write_opcode,bank_read_opcode}) ||
+         (suspend_enabled && op inside {suspend_opcode,resume_opcode}) ||
+         (depth_opcode && op==depth_opcode)) return 0;
+    end
+    protection_read_op=read_op; protection_write_op=write_op;
+    protection_mask=field_mask; protection_reset=reset_value;
+    protection_value=reset_value; freeze_mask=lock_mask;
+    protection_frozen=|(reset_value & lock_mask);
+    protection_enabled=1; return 1;
+  endfunction
   function automatic byte unsigned lookup(packet tr,int phase_no);
     longint unsigned a;
     finish_array();
-    if(phase_no==0) return 8'hff;
+    if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
+    if(protection_enabled && tr.data[0][7:0]==protection_read_op) return protection_value;
     if(bank_enabled && tr.data[0][7:0]==bank_read_opcode) return current_bank;
     if(depth_opcode && tr.data[0][7:0]==depth_opcode)
       return phase_no==1?parked.size()+int'(pending_array):launch_count;
     if(tr.data[0][7:0]==flag_status_opcode)
-      return {$realtime>=busy_until,suspended && pending_erase,erase_error,program_error,1'b0,suspended && !pending_erase,2'b0};
+      return {$realtime>=busy_until,suspended && pending_erase,erase_error,program_error,protection_error,suspended && !pending_erase,2'b0};
     if(operations.exists(tr.data[0][7:0])) begin
       operation_t op;
       op=operations[tr.data[0][7:0]];
@@ -269,7 +318,7 @@ interface spi_responder_if  (
     int unsigned addr_len;
     byte unsigned op;
     finish_array();
-    if(!tr.data.size()) return;
+    if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
     if(suspend_enabled && tr.data.size()==1) begin
       if(op==suspend_opcode) begin
@@ -293,7 +342,21 @@ interface spi_responder_if  (
       end
       return;
     end
-    if(op==clear_flags_opcode) begin erase_error=0; program_error=0; return; end
+    if(op==clear_flags_opcode) begin
+      erase_error=0; program_error=0; protection_error=0; return;
+    end
+    if(protection_enabled && op==protection_write_op) begin
+      if(!write_enabled || suspended || protection_inhibit || protection_frozen ||
+         tr.data.size()!=2 || $isunknown(tr.data[1][7:0]) ||
+         !protection_map.exists(tr.data[1][7:0] & protection_mask)) begin
+        protection_error=1; rejected_protection_writes++;
+      end else begin
+        protection_value=tr.data[1][7:0];
+        protection_frozen=|(protection_value & freeze_mask);
+      end
+      write_enabled=0;
+      return;
+    end
     if(suspended) begin
       if(op==8'h06) begin
         write_enabled=(bank_enabled && bank_needs_wren) || operation_limit>1;
@@ -357,7 +420,7 @@ interface spi_responder_if  (
         park_current(); start_array(1,base,sector_size,erase_ns);
       end
       8'hc7,8'h60:if(write_enabled) begin
-        if(protected_sector.num()) begin erase_error=1; write_enabled=0; return; end
+        if(protected_sector.num() || register_locked(0,capacity_bytes)) begin erase_error=1; write_enabled=0; return; end
         start_array(1,0,64'h10000000000,erase_ns);
       end
     endcase
@@ -433,7 +496,7 @@ interface spi_responder_if  (
       begin
         int lanes,n,phase_no,idx;
         logic [31:0] reply_byte;
-        bit [31:0] v;
+        logic [31:0] v;
         bit double_rate;
         phase_no=0;
         forever begin
@@ -442,7 +505,7 @@ interface spi_responder_if  (
           if(flash_enabled) begin
             lanes=1;
             if(phase_no==1) begin
-              if(aliases.exists(q.data[0][7:0])) q.data[0]=aliases[q.data[0][7:0]];
+              if(!$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0])) q.data[0]=aliases[q.data[0][7:0]];
               turnaround=(four_byte && q.data[0]!=8'h5a)?5:4;
               dummy_edges=q.data[0] inside {8'h0b,8'h6b,8'h5a}?16:0;
             end
@@ -503,6 +566,9 @@ interface spi_responder_if  (
       disable fork;
       idle();
       current_bank=0; write_enabled=0;
+      protection_value=protection_reset;
+      protection_frozen=|(protection_reset & freeze_mask);
+      protection_error=0; rejected_protection_writes=0;
       if(pending_array) cancel_array();
       launch_count=0;
       reset_epoch++;
