@@ -1,0 +1,25 @@
+{
+  "id": "007",
+  "tag": "spi",
+  "protocol": "SPI / QSPI / OSPI",
+  "scope": "Mode 0, MSB first, 8-bit full-duplex SPI or half-duplex quad/octal data",
+  "deferred": "Modes 1\u20133, flash command policy and DDR",
+  "outputs": {
+    "cs_n": 1,
+    "sclk": 1,
+    "dq_out": 8,
+    "dq_oe": 8
+  },
+  "inputs": {
+    "dq_in": 8
+  },
+  "request": {
+    "data": 8,
+    "width_sel": 2,
+    "read_en": 1
+  },
+  "qualification": "NOT_RUN",
+  "approved_gates": [],
+  "schema": "vlsit_preview/1",
+  "status": "UNQUALIFIED"
+}

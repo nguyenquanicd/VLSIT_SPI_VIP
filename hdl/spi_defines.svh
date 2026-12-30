@@ -1,0 +1,4 @@
+`ifndef SPI_VIP_DEFINES_SVH
+`define SPI_VIP_DEFINES_SVH
+`define SPI_VIP_CHECK_ID "SPI_001"
+`endif
