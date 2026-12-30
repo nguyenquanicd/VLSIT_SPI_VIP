@@ -58,5 +58,6 @@
     "spi_exchange_phases_seq",
     "spi_transaction_seq",
     "spi_chain_seq"
-  ]
+  ],
+  "monitor_extension": "Phase completion and bit tails"
 }

@@ -7,7 +7,7 @@ class spi_cfg extends uvm_object;
   typedef struct {int unsigned lanes,bytes,dummy_edges; bit ddr,lsb;} monitor_phase_t;
   monitor_phase_t phases[$];
   bit [1:0] monitor_mode;
-  bit monitor_ddr,monitor_lsb;
+  bit monitor_ddr,monitor_lsb,allow_partial_byte;
   int unsigned monitor_lanes=1;
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;

@@ -163,7 +163,8 @@ class spi_monitor extends uvm_monitor;
     transition=last_sclk!==p.sclk; last_sclk=p.sclk;
     if(p.cs_n!==0) begin
       if(frame!=null) begin
-        frame.malformed=position!=0 || dummy!=0 || p.cs_n!==1;
+        frame.malformed|=(!cfg.allow_partial_byte && position!=0) ||
+          (phase_index<cfg.phases.size()) || p.cs_n!==1;
         publish(frame); frame=null;
       end
       return;
@@ -174,6 +175,7 @@ class spi_monitor extends uvm_monitor;
       dummy=cfg.phases.size()?cfg.phases[0].dummy_edges:0;
       return;
     end
+    if($isunknown(p.sclk)) begin frame.malformed=1; return; end
     if(!transition) return;
     if(dummy>0) begin dummy--; return; end
     leading=p.sclk!==cfg.monitor_mode[1];
@@ -184,6 +186,9 @@ class spi_monitor extends uvm_monitor;
     end
     if(!(width inside {1,2,4,8})) begin terminate_partial(0); return; end
     if(!ddr && leading==cfg.monitor_mode[0]) return;
+    if(cfg.phases.size() && phase_index>=cfg.phases.size()) begin
+      frame.malformed=1; frame.reason="extra phase data";
+    end
     index=lsb?position:8-position-width;
     if(!position) begin
       frame.words.push_back(0); frame.returned.push_back(0); frame.enables.push_back(0);

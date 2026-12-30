@@ -50,3 +50,10 @@ See [sequence classes and monitor coverage](spec/stimulus.md). Runtime qualifica
 ## Sequenced operations
 
 See [multi-step UVM operations](spec/services.md) for command fields and an example.
+
+
+## Phase completion and bit tails
+
+With a configured phase list, missing phases and extra sampled data mark the transaction malformed. For unphased bit-oriented transfers set allow_partial_byte to accept a short final byte. valid_bits counts meaningful data bits. An unknown clock during chip selection is malformed.
+
+Runtime qualification remains deferred.
