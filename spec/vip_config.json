@@ -53,5 +53,10 @@
   "observed_coverpoints": [
     "valid_bits"
   ],
-  "injection": "UNKNOWN_CLOCK"
+  "injection": "UNKNOWN_CLOCK",
+  "service_sequences": [
+    "spi_exchange_phases_seq",
+    "spi_transaction_seq",
+    "spi_chain_seq"
+  ]
 }

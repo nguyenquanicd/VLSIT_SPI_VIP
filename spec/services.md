@@ -1,0 +1,31 @@
+# SPI sequenced operations
+
+For independently configured rates, build p_phases with spi_service_types::phase_t. A phase contains lanes, DDR, direction, bit order, dummy edges and a byte queue.
+
+## Example inside a UVM task
+
+```systemverilog
+spi_exchange_phases_seq s = new();
+s.command.p_header='{8'h03,0,0,0};
+s.command.p_command_width=1;
+s.command.p_data_width=1;
+s.command.p_reading=1;
+s.command.p_payload='{0,0};
+s.start(agent.sequencer);
+```
+
+[Service commands](../uvm/spi_services.svh)
+
+| Sequence | Inputs | In/out | Outputs |
+|---|---|---|---|
+| spi_exchange_phases_seq | p_header, p_command_width, p_data_width, p_ddr, p_gap_edges, p_reading | p_payload | — |
+| spi_transaction_seq | p_mode | p_phases | p_status |
+
+## Dependent operations
+
+Queue distinct spi_item instances or the corresponding command classes (replace the final _seq with _cmd) in spi_chain_seq.requests. The sequence locks the sequencer, clones each request and stores the completed copy in results. Override prepare_step to consume earlier results before sending the next request. first_error is zero based and defaults to −1. Set stop_on_error to zero to continue after a device error. Reset or watchdog abort always stops the chain.
+
+Each service uses the existing active driver's hooks and watchdog. Configure all arguments explicitly. Use command.completion and command.status first. Output and in/out arguments may be stale after cancellation. Inspect protocol fields for device outcomes. Sequencer ownership does not imply a continuous chip select or a bus lock.
+
+
+Runtime qualification remains deferred.

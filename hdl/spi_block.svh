@@ -61,12 +61,7 @@ endtask
 
 
 // Independent mode, bit order, lane count and edge rate for each phase.
-typedef struct {
-  int unsigned lanes;
-  bit ddr,read_en,lsb;
-  int unsigned dummy_edges;
-  logic [7:0] bytes[$];
-} phase_t;
+typedef spi_service_types::phase_t phase_t;
 task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output int status);
   int lane_count,index;
   status=1;

@@ -4,6 +4,7 @@ package spi_vip_pkg;
   `include "uvm_macros.svh"
   `include "spi_item.svh"
   `include "spi_cfg.svh"
+  `include "spi_services.svh"
   `include "spi_driver.svh"
   `include "spi_monitor.svh"
   `include "spi_coverage.svh"

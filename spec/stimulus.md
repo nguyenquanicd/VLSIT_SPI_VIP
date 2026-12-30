@@ -40,3 +40,8 @@ Observed fields include valid_bits. These are coverage definitions. No coverage 
 - [uvm/spi_monitor.svh](../uvm/spi_monitor.svh)
 - [uvm/spi_vip_pkg.sv](../uvm/spi_vip_pkg.sv)
 - [uvm/seq/spi_library.svh](../uvm/seq/spi_library.svh)
+
+
+## Sequenced operations
+
+See [multi-step UVM operations](services.md) for command fields and an example.

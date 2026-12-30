@@ -8,6 +8,7 @@ class spi_driver extends uvm_driver #(spi_item);
   virtual function void post_drive(spi_item item);
   endfunction
   task run_phase(uvm_phase phase);
+    spi_service_item service;
     bit done,reset_seen;
     cfg.vif.idle();
     forever begin
@@ -28,7 +29,8 @@ class spi_driver extends uvm_driver #(spi_item);
                 cfg.vif.cs_n=0; cfg.vif.sclk='x;
                 cfg.vif.tick();
                 cfg.vif.idle();
-              end else if(req.extended_mode)
+              end else if($cast(service,req)) service.execute(cfg.vif);
+              else if(req.extended_mode)
                 cfg.vif.transfer_block(req.opt_mode, req.opt_lanes, req.opt_bits_per_word, req.opt_lsb_first, req.opt_read_index, req.opt_dummy,
                                        req.words,req.masks,req.responses,req.status);
               else cfg.vif.transfer(req.data, req.width_sel, req.read_en, req.result);

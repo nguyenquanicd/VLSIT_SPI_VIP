@@ -1,4 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+package spi_service_types;
+  timeunit 1ns; timeprecision 1ps;
+typedef struct {
+  int unsigned lanes;
+  bit ddr,read_en,lsb;
+  int unsigned dummy_edges;
+  logic [7:0] bytes[$];
+} phase_t;
+endpackage
+
 interface spi_if(input logic clk, rst_n);
   timeunit 1ns; timeprecision 1ps;
   // Only the active agent calls idle and transfer. Wire inputs to external pins.
