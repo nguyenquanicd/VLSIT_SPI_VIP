@@ -59,5 +59,7 @@
     "spi_transaction_seq",
     "spi_chain_seq"
   ],
-  "monitor_extension": "Phase completion and bit tails"
+  "monitor_extension": "Phase completion and bit tails",
+  "responder_api": "post_key",
+  "responder_policy": "Opcode-specific payloads"
 }

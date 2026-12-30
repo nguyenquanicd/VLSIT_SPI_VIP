@@ -2,6 +2,9 @@
 package spi_responder_pkg;
   timeunit 1ns; timeprecision 1ps;
   class packet;
+    longint unsigned ticket;
+    int unsigned epoch;
+    bit needs_reply;
     bit [63:0] address;
     bit [31:0] id,meta,code;
     bit write;
@@ -29,6 +32,21 @@ interface spi_responder_if  (
   mailbox #(packet) replies=new();
   bit blocking_reply=0;
   bit running=0;
+  typedef bit [63:0] policy_key_t;
+  packet by_key[policy_key_t][$];
+  function automatic void post_key(input policy_key_t k,input packet response);
+    packet snapshot;
+    if(response==null) $fatal(1,"Null response policy");
+    snapshot=new response;
+    by_key[k].push_back(snapshot);
+  endfunction
+  function automatic bit take_key(input policy_key_t k,output packet response);
+    if(!by_key.exists(k)) return 0;
+    response=by_key[k].pop_front();
+    if(!by_key[k].size()) by_key.delete(k);
+    return 1;
+  endfunction
+  bit flush_on_reset=0;
   int unsigned reset_epoch=0;
   task automatic next_reply(output packet p);
     if(blocking_reply) replies.get(p);
@@ -234,7 +252,7 @@ interface spi_responder_if  (
   task automatic respond();
     packet q,r;
     wait(cs_n===0);
-    q=new(); next_reply(r);
+    q=new(); if(flash_enabled) r=new(); else next_reply(r);
     fork
       begin
         int lanes,n,phase_no,idx;
@@ -263,6 +281,10 @@ interface spi_responder_if  (
                 double_rate=payload_ddr[q.data[0][7:0]];
             end else if(phase_no>=turnaround && phase_no && q.data[0] inside {8'h6b,8'h32}) lanes=4;
           end
+          if(!flash_enabled && phase_no==1) begin
+            packet match;
+            if(take_key(q.data[0][7:0],match)) r=match;
+          end
           reply_byte=flash_enabled?lookup(q,phase_no):r.word(phase_no);
           n=8/lanes; v=0;
           if(phase_no==turnaround && dummy_edges) begin
@@ -289,7 +311,7 @@ interface spi_responder_if  (
     join_any
     disable fork;
     if(flash_enabled) flash_commit(q);
-    idle(); requests.put(q);
+    idle(); notify_request(q);
   endtask
 
   task automatic serve();
@@ -305,6 +327,25 @@ interface spi_responder_if  (
       disable fork;
       idle();
       reset_epoch++;
+      if(flush_on_reset) discard_queued();
     end
   endtask
+
+  longint unsigned last_ticket=0;
+  task automatic notify_request(input packet q,input bit reactive=0);
+    packet snapshot;
+    last_ticket++;
+    q.ticket=last_ticket; q.epoch=reset_epoch;
+    q.needs_reply=reactive;
+    snapshot=new q;
+
+    requests.put(snapshot);
+  endtask
+  function automatic void discard_queued();
+    packet old;
+    by_key.delete();
+    while(requests.try_get(old)) begin end
+    while(replies.try_get(old)) begin end
+
+  endfunction
 endinterface
