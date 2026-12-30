@@ -138,3 +138,88 @@ class spi_chain_seq extends uvm_sequence #(spi_item);
     unlock();
   endtask
 endclass
+
+class spi_bank_transfer_cmd extends spi_service_item;
+  `uvm_object_utils(spi_bank_transfer_cmd)
+  bit [1:0] p_mode; // input
+  bit p_four_byte; // input
+  byte unsigned p_select_op; // input
+  byte unsigned p_read_bank_op; // input
+  bit p_bank_wren; // input
+  bit [39:0] p_start_addr; // input
+  bit [1:0] p_action; // input
+  bit p_quad; // input
+  int unsigned p_page_bytes; // input
+  int unsigned p_erase_size; // input
+  int unsigned p_polls; // input
+  byte unsigned p_erase_op; // input
+  byte unsigned p_flag_op; // input
+  logic [7:0] p_payload[$]; // inout
+  int unsigned p_completed; // output
+  int p_status; // output
+  function new(string name="spi_bank_transfer_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_bank_transfer_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_four_byte=src.p_four_byte;
+    p_select_op=src.p_select_op;
+    p_read_bank_op=src.p_read_bank_op;
+    p_bank_wren=src.p_bank_wren;
+    p_start_addr=src.p_start_addr;
+    p_action=src.p_action;
+    p_quad=src.p_quad;
+    p_page_bytes=src.p_page_bytes;
+    p_erase_size=src.p_erase_size;
+    p_polls=src.p_polls;
+    p_erase_op=src.p_erase_op;
+    p_flag_op=src.p_flag_op;
+    p_payload=src.p_payload;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_bank_transfer_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_four_byte!==other.p_four_byte) return 0;
+    if(p_select_op!==other.p_select_op) return 0;
+    if(p_read_bank_op!==other.p_read_bank_op) return 0;
+    if(p_bank_wren!==other.p_bank_wren) return 0;
+    if(p_start_addr!==other.p_start_addr) return 0;
+    if(p_action!==other.p_action) return 0;
+    if(p_quad!==other.p_quad) return 0;
+    if(p_page_bytes!==other.p_page_bytes) return 0;
+    if(p_erase_size!==other.p_erase_size) return 0;
+    if(p_polls!==other.p_polls) return 0;
+    if(p_erase_op!==other.p_erase_op) return 0;
+    if(p_flag_op!==other.p_flag_op) return 0;
+    if(p_payload!==other.p_payload) return 0;
+    if(p_completed!==other.p_completed) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.bank_transfer(p_mode,
+      p_four_byte,
+      p_select_op,
+      p_read_bank_op,
+      p_bank_wren,
+      p_start_addr,
+      p_action,
+      p_quad,
+      p_page_bytes,
+      p_erase_size,
+      p_polls,
+      p_erase_op,
+      p_flag_op,
+      p_payload,
+      p_completed,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_bank_transfer_cmd) spi_bank_transfer_seq;

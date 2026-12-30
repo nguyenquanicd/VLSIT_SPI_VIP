@@ -91,3 +91,99 @@ task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output in
   end
   tick(); cs_n=1; dq_oe=0; sclk=mode[1]; status=0;
 endtask
+
+
+// Bank register and array commands each occupy a separate chip select.
+task automatic nor_frame(input bit [1:0] mode,input logic [7:0] header[$],
+    input bit rd,input int unsigned lanes,dummy_edges,
+    inout logic [7:0] payload[$],output int status);
+  phase_t cmd,data_phase,plan[$];
+  cmd.lanes=1; cmd.bytes=header; plan.push_back(cmd);
+  if(payload.size()) begin
+    data_phase.read_en=rd; data_phase.lanes=lanes;
+    data_phase.dummy_edges=dummy_edges; data_phase.bytes=payload;
+    plan.push_back(data_phase);
+  end
+  transaction(mode,plan,status);
+  if(!status && rd && payload.size()) payload=plan[1].bytes;
+endtask
+
+task automatic nor_wait(input bit [1:0] mode,input int unsigned polls,output int status);
+  logic [7:0] sample_q[$];
+  sample_q.push_back(0);
+  repeat(polls) begin
+    nor_frame(mode,'{8'h05},1,1,0,sample_q,status);
+    if(status) return;
+    if(sample_q[0][0]===0) return;
+    if(sample_q[0][0]!==1) begin status=4; return; end
+  end
+  status=3;
+endtask
+
+task automatic bank_transfer(input bit [1:0] mode,input bit four_byte,
+    input byte unsigned select_op,read_bank_op,input bit bank_wren,
+    input bit [39:0] start_addr,input bit [1:0] action,input bit quad,
+    input int unsigned page_bytes,erase_size,polls,input byte unsigned erase_op,flag_op,
+    inout logic [7:0] payload[$],output int unsigned completed,output int status);
+  longint unsigned cursor,window,remaining,chunk;
+  int n;
+  byte unsigned bank,opcode;
+  logic [7:0] header[$],data_q[$],empty[$];
+  completed=0; status=1; cursor=start_addr;
+  n=four_byte?4:3; window=64'd1<<(8*n);
+  if(!polls || action==3 || select_op==read_bank_op) return;
+  if(action==2) begin
+    if(!erase_size || erase_size>window || window%erase_size ||
+       cursor%erase_size || payload.size()) return;
+    remaining=erase_size;
+  end else begin
+    if(!payload.size()) return;
+    if(action==1 && (!page_bytes || page_bytes>window || window%page_bytes)) return;
+    remaining=payload.size();
+  end
+  if(cursor+remaining>window*256) return;
+  nor_wait(mode,polls,status); if(status) return;
+  while(remaining) begin
+    bank=cursor/window;
+    if(bank_wren) begin
+      nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+    end
+    data_q='{bank};
+    nor_frame(mode,'{select_op},0,1,0,data_q,status); if(status) return;
+    nor_wait(mode,polls,status); if(status) return;
+    data_q[0]='x;
+    nor_frame(mode,'{read_bank_op},1,1,0,data_q,status); if(status) return;
+    if(data_q[0]!==bank) begin status=4; return; end
+    chunk=window-cursor%window;
+    if(chunk>remaining) chunk=remaining;
+    if(action==1 && chunk>page_bytes-cursor%page_bytes)
+      chunk=page_bytes-cursor%page_bytes;
+    if(action!=0) begin
+      nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+      nor_frame(mode,'{8'h05},1,1,0,data_q,status); if(status) return;
+      if(data_q[0][1]!==1) begin status=4; return; end
+    end
+    case(action)
+      0:opcode=quad?8'h6b:8'h03;
+      1:opcode=quad?8'h32:8'h02;
+      default:opcode=erase_op;
+    endcase
+    header='{opcode};
+    for(int i=n-1;i>=0;i--) header.push_back(cursor[8*i+:8]);
+    data_q.delete();
+    if(action!=2) for(int i=0;i<chunk;i++) data_q.push_back(payload[completed+i]);
+    nor_frame(mode,header,action==0,quad?4:1,(quad && action==0)?16:0,data_q,status);
+    if(status) return;
+    if(action==0) begin
+      foreach(data_q[i]) payload[completed+i]=data_q[i];
+    end else begin
+      nor_wait(mode,polls,status); if(status) return;
+      if(flag_op) begin
+        data_q='{8'h00};
+        nor_frame(mode,'{flag_op},1,1,0,data_q,status); if(status) return;
+        if(data_q[0][5:4]!==0) begin status=5; return; end
+      end
+    end
+    completed+=chunk; cursor+=chunk; remaining-=chunk;
+  end
+endtask

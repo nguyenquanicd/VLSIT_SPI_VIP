@@ -6,7 +6,7 @@ Enable flash_enabled. Call define_operation(opcode,address_bytes,dummy_clocks,ad
 
 ## Integration
 
-Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data.
+Supply a JESD216 basic parameter image for automatic geometry. Configure bank select and readback for 32-bit or 40-bit banked addressing. Device-specific protection and timing need part data.
 
 Use sim/spi_vip.f from the VIP root with the UVM library available. Instantiate optional interfaces explicitly. Assign one owner per driven signal and provide reset and a testbench timeout.
 

@@ -43,3 +43,8 @@ With a configured phase list, missing phases and extra sampled data mark the tra
 ## SPI mixed-rate phase plans
 
 See [timing, ownership and UVM example](serial_timing.md).
+
+
+## Banked NOR
+
+See [bank selection, transfer splitting and passive decoding](banks.md).

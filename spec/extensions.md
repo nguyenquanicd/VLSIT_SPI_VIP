@@ -6,7 +6,7 @@ Set flash_enabled on the target and use mode 0 for byte commands. Supported opco
 
 ## Integration limits
 
-Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data.
+Supply a JESD216 basic parameter image for automatic geometry. Configure bank select and readback for 32-bit or 40-bit banked addressing. Device-specific protection and timing need part data.
 
 Use the updated sim/spi_vip.f from the repository root with UVM compiled first. Additional standalone interfaces and modules require explicit instantiation. The default UVM agent does not automatically enable them. Run standalone tasks only while their pins have no other active driver. Provide external reset and timeout handling.
 

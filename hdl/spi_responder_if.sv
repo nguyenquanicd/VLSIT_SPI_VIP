@@ -59,48 +59,54 @@ interface spi_responder_if  (
   // Optional stimulus policy, never a DUT reference.
   bit flash_enabled=0,write_enabled=0,four_byte=0;
   longint unsigned capacity_bytes=0;
-  bit protected_sector[int unsigned];
+  bit bank_enabled,bank_needs_wren;
+  byte unsigned current_bank,bank_write_opcode,bank_read_opcode;
+  function automatic longint unsigned bank_base(input int unsigned n);
+    if(!bank_enabled || !(n inside {3,4})) return 0;
+    return longint'(current_bank)<<(8*n);
+  endfunction
+  bit protected_sector[longint unsigned];
   bit program_error,erase_error;
   byte unsigned flag_status_opcode=8'h70,clear_flags_opcode=8'h50;
   int unsigned protection_unit=4096;
-  function automatic void protect(input int unsigned start_addr,last_addr,input bit enabled);
-    int unsigned first,last;
-    if(!protection_unit || last_addr<start_addr) $fatal(1,"NOR range");
+  function automatic void protect(input longint unsigned start_addr,last_addr,input bit enabled);
+    longint unsigned first,last;
+    if(!protection_unit || last_addr<start_addr || last_addr>=64'h10000000000) $fatal(1,"NOR range");
     first=start_addr/protection_unit; last=last_addr/protection_unit;
     for(longint unsigned i=first;i<=last;i++) begin
       if(enabled) protected_sector[i]=1; else protected_sector.delete(i);
     end
   endfunction
-  function automatic bit locked_range(input int unsigned base,span);
+  function automatic bit locked_range(input longint unsigned base,span);
     longint unsigned limit;
     limit=64'(base)+span;
-    if(!span || limit>64'h100000000 || (capacity_bytes && limit>capacity_bytes)) return 1;
+    if(!span || limit>64'h10000000000 || (capacity_bytes && limit>capacity_bytes)) return 1;
     foreach(protected_sector[i]) if(64'(i)*protection_unit<limit &&
         (64'(i)+1)*protection_unit>base) return 1;
     return 0;
   endfunction
-  byte unsigned storage[int unsigned];
+  byte unsigned storage[longint unsigned];
   byte unsigned sfdp[int unsigned];
   typedef struct {
     int unsigned address_bytes,dummy_clocks,address_lanes,payload_lanes;
     bit program_data;
-    int unsigned base;
+    longint unsigned base;
   } operation_t;
   operation_t operations[byte unsigned];
   // Select DTR independently for the address and payload of registered opcodes.
   bit address_ddr[byte unsigned],payload_ddr[byte unsigned];
   function automatic void define_operation(input byte unsigned opcode,
       input int unsigned address_bytes,dummy_clocks,address_lanes,payload_lanes,
-      input bit program_data,input int unsigned base);
-    if(address_bytes>4 || !(address_lanes inside {1,2,4,8}) ||
+      input bit program_data,input longint unsigned base);
+    if(base>=64'h10000000000 || address_bytes>5 || !(address_lanes inside {1,2,4,8}) ||
        !(payload_lanes inside {1,2,4,8})) $fatal(1,"SPI phase definition");
     operations[opcode]='{address_bytes,dummy_clocks,address_lanes,payload_lanes,program_data,base};
   endfunction
-  function automatic int unsigned custom_address(input packet q,input operation_t op);
-    int unsigned a;
+  function automatic longint unsigned custom_address(input packet q,input operation_t op);
+    longint unsigned a;
     a=0;
     for(int k=1;k<=op.address_bytes;k++) a=(a<<8)|q.data[k][7:0];
-    return op.base+a;
+    return op.base+bank_base(op.address_bytes)+a;
   endfunction
   byte unsigned aliases[byte unsigned];
   int unsigned page_size=256,sector_size=4096;
@@ -122,7 +128,7 @@ interface spi_responder_if  (
     end
     if(!ptr || dwords<9 || ptr+4*dwords>sfdp.num()) return 0;
     density={sfdp[ptr+7],sfdp[ptr+6],sfdp[ptr+5],sfdp[ptr+4]};
-    if(density[31] && density[30:0]>35) return 0;
+    if(density[31] && density[30:0]>43) return 0;
     bits=density[31]?(64'd1<<density[30:0]):64'd1+density;
     if(bits<8 || bits%8) return 0;
     for(int j=0;j<4;j++) begin
@@ -151,15 +157,16 @@ interface spi_responder_if  (
   endfunction
   bit [23:0] jedec_id=24'hef4018;
   realtime busy_until=0,program_ns=50000,erase_ns=1000000;
-  function automatic int unsigned address_of(packet tr);
-    int unsigned a;
+  function automatic longint unsigned address_of(packet tr);
+    longint unsigned a;
     a=0;
     for(int j=1;j<=(four_byte?4:3);j++) a=(a<<8)|tr.data[j][7:0];
-    return a;
+    return bank_base(four_byte?4:3)+a;
   endfunction
   function automatic byte unsigned lookup(packet tr,int phase_no);
-    int unsigned a;
+    longint unsigned a;
     if(phase_no==0) return 8'hff;
+    if(bank_enabled && tr.data[0][7:0]==bank_read_opcode) return current_bank;
     if(tr.data[0][7:0]==flag_status_opcode)
       return {$realtime>=busy_until,1'b0,erase_error,program_error,4'b0};
     if(operations.exists(tr.data[0][7:0])) begin
@@ -167,7 +174,7 @@ interface spi_responder_if  (
       op=operations[tr.data[0][7:0]];
       if(op.program_data || phase_no<=op.address_bytes || $realtime<busy_until) return '1;
       a=custom_address(tr,op)+phase_no-1-op.address_bytes;
-      if(capacity_bytes && a>=capacity_bytes) return 8'hff;
+      if(a>=64'h10000000000 || (capacity_bytes && a>=capacity_bytes)) return 8'hff;
         return storage.exists(a)?storage[a]:'1;
     end
     case(tr.data[0][7:0])
@@ -181,17 +188,25 @@ interface spi_responder_if  (
       8'h03,8'h0b,8'h6b: begin
         if(phase_no<turnaround || $realtime<busy_until) return 8'hff;
         a=address_of(tr)+phase_no-turnaround;
-        if(capacity_bytes && a>=capacity_bytes) return 8'hff;
+        if(a>=64'h10000000000 || (capacity_bytes && a>=capacity_bytes)) return 8'hff;
         return storage.exists(a)?storage[a]:8'hff;
       end
       default:return 8'hff;
     endcase
   endfunction
   function automatic void flash_commit(packet tr);
-    int unsigned a,addr_len,base;
+    longint unsigned a,base;
+    int unsigned addr_len;
     byte unsigned op;
     if(!tr.data.size() || $realtime<busy_until) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
+    if(bank_enabled && op==bank_write_opcode) begin
+      if(tr.data.size()==2 && (!bank_needs_wren || write_enabled)) begin
+        current_bank=tr.data[1][7:0];
+        if(bank_needs_wren) write_enabled=0;
+      end
+      return;
+    end
     if(op==clear_flags_opcode) begin erase_error=0; program_error=0; return; end
     if(erase_bytes.exists(op)) begin
       int unsigned span;
@@ -384,6 +399,7 @@ interface spi_responder_if  (
       join_any
       disable fork;
       idle();
+      current_bank=0; write_enabled=0;
       reset_epoch++;
       if(flush_on_reset) discard_queued();
     end

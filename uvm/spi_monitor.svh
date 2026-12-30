@@ -7,6 +7,8 @@ class spi_transfer extends uvm_sequence_item;
   logic [31:0] words[$];
   logic [7:0] returned[$];
   logic [7:0] enables[$];
+  logic [39:0] nor_address;
+  bit nor_address_valid;
   int unsigned valid_bits;
   string reason;
   `uvm_object_utils(spi_transfer)
@@ -25,6 +27,8 @@ class spi_transfer extends uvm_sequence_item;
     words=source.words;
     returned=source.returned;
     enables=source.enables;
+    nor_address=source.nor_address;
+    nor_address_valid=source.nor_address_valid;
     valid_bits=source.valid_bits;
     reason=source.reason;
   endfunction
@@ -34,6 +38,8 @@ class spi_transfer extends uvm_sequence_item;
     if(words!==other.words) return 0;
     if(returned!==other.returned) return 0;
     if(enables!==other.enables) return 0;
+    if(nor_address!==other.nor_address) return 0;
+    if(nor_address_valid!==other.nor_address_valid) return 0;
     if(valid_bits!==other.valid_bits) return 0;
     return 1;
   endfunction
@@ -48,6 +54,8 @@ class spi_transfer extends uvm_sequence_item;
     foreach(returned[i]) text={text,$sformatf(" returned[%0d]=%0h",i,returned[i])};
     foreach(enables[i]) text={text,$sformatf(" enables[%0d]=%0h",i,enables[i])};
     text={text,$sformatf(" valid_bits=%0h",valid_bits)};
+    text={text,$sformatf(" nor_address=%0h",nor_address)};
+    text={text,$sformatf(" nor_address_valid=%0h",nor_address_valid)};
     text={text," ",reason};
     return text;
   endfunction
@@ -62,6 +70,8 @@ class spi_transfer extends uvm_sequence_item;
     foreach(returned[i]) recorder.record_field($sformatf("returned[%0d]",i),returned[i],$bits(returned[i]),UVM_HEX);
     foreach(enables[i]) recorder.record_field($sformatf("enables[%0d]",i),enables[i],$bits(enables[i]),UVM_HEX);
     recorder.record_field("valid_bits",valid_bits,$bits(valid_bits),UVM_HEX);
+    recorder.record_field("nor_address",nor_address,$bits(nor_address),UVM_HEX);
+    recorder.record_field("nor_address_valid",nor_address_valid,$bits(nor_address_valid),UVM_HEX);
     recorder.record_string("reason",reason);
   endfunction
   function new(string name="spi_transfer");
@@ -152,7 +162,31 @@ class spi_monitor extends uvm_monitor;
   transfer_t frame;
   logic last_sclk;
   int phase_index,byte_index,position,dummy;
+  logic [7:0] observed_bank;
+  bit auto_nor;
+  int address_count;
+  // Bank writes can be ignored by a busy or locked peer. Only readback
+  // establishes the selected bank for passive observation.
+  function void finish_nor();
+    logic [7:0] op;
+    if(!frame.words.size()) return;
+    op=frame.words[0][7:0];
+    if(op===cfg.monitor_bank_select) observed_bank='x;
+    if(frame.malformed) return;
+    if(op===cfg.monitor_bank_read && frame.returned.size()>=2)
+      observed_bank=frame.returned[1];
+    if(op inside {8'h03,8'h0b,8'h6b,8'h02,8'h32,cfg.monitor_erase}) begin
+      if(frame.words.size()<=address_count || dummy) begin
+        frame.malformed=1; frame.reason="Incomplete NOR header"; return;
+      end
+      frame.nor_address=observed_bank;
+      for(int i=1;i<=address_count;i++)
+        frame.nor_address=(frame.nor_address<<8)|frame.words[i][7:0];
+      frame.nor_address_valid=!$isunknown(frame.nor_address);
+    end
+  endfunction
   function void flush_decoder();
+    observed_bank='x;
     frame=null; last_sclk=0;
   endfunction
 
@@ -173,12 +207,15 @@ class spi_monitor extends uvm_monitor;
       if(frame!=null) begin
         frame.malformed|=(!cfg.allow_partial_byte && position!=0) ||
           (phase_index<cfg.phases.size()) || skip_trailing || p.cs_n!==1;
+        if(auto_nor) finish_nor();
         publish(frame); frame=null;
       end
       return;
     end
     if(frame==null) begin
       frame=begin_transfer("cs");
+      auto_nor=cfg.monitor_nor && !cfg.phases.size();
+      address_count=cfg.monitor_four_byte?4:3;
       phase_index=0; byte_index=0; position=0;
       dummy=cfg.phases.size()?cfg.phases[0].dummy_edges:0;
       skip_trailing=0; advance_phase();
@@ -190,6 +227,10 @@ class spi_monitor extends uvm_monitor;
     if(dummy>0) begin dummy--; if(!dummy) advance_phase(); return; end
     leading=p.sclk!==cfg.monitor_mode[1];
     width=cfg.monitor_lanes; ddr=cfg.monitor_ddr; lsb=cfg.monitor_lsb;
+    if(auto_nor) begin
+      width=1; ddr=0; lsb=0;
+      if(byte_index>address_count && frame.words[0][7:0] inside {8'h32,8'h6b}) width=4;
+    end
     if(phase_index<cfg.phases.size()) begin
       width=cfg.phases[phase_index].lanes; ddr=cfg.phases[phase_index].ddr;
       lsb=cfg.phases[phase_index].lsb;
@@ -216,6 +257,11 @@ class spi_monitor extends uvm_monitor;
     frame.valid_bits+=width; position+=width;
     if(position==8) begin
       position=0; byte_index++;
+      if(auto_nor && byte_index==1+address_count &&
+          frame.words[0][7:0] inside {8'h0b,8'h6b}) begin
+        skip_trailing=!cfg.monitor_mode[0];
+        dummy=16;
+      end
       if(phase_index<cfg.phases.size() && byte_index==cfg.phases[phase_index].bytes) begin
         byte_index=0; phase_index++;
         dummy=phase_index<cfg.phases.size()?cfg.phases[phase_index].dummy_edges:0;

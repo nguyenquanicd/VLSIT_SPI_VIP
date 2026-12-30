@@ -34,3 +34,8 @@ Runtime qualification remains deferred.
 ## SPI mixed-rate phase plans
 
 See [timing, ownership and UVM example](serial_timing.md).
+
+
+## Banked NOR
+
+See [bank selection, transfer splitting and passive decoding](banks.md).

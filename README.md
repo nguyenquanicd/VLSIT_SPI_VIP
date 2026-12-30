@@ -26,7 +26,7 @@ Configurable SPI target, opcode dispatch, multi-lane turnaround, dummy edges and
 
 Use exchange_phases(header,command_width,data_width,ddr,gap_edges,payload,reading) for a mode-0 SDR header followed by SDR or DDR payload. Set target turnaround and lane counts to match.
 
-**Current limits** — Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data.
+**Current limits** — Supply a JESD216 basic parameter image for automatic geometry. Configure bank select and readback for 32-bit or 40-bit banked addressing. Device-specific protection and timing need part data.
 
 
 ## Extended profile
@@ -72,3 +72,8 @@ See [multi-step UVM operations](spec/services.md) for command fields and an exam
 ## SPI mixed-rate phase plans
 
 See [timing, ownership and UVM example](spec/serial_timing.md).
+
+
+## Banked NOR
+
+See [bank selection, transfer splitting and passive decoding](spec/banks.md).

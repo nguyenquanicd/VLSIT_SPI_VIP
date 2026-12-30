@@ -22,7 +22,7 @@ Use lane counts 1, 2, 4 or 8. Preload before CS. Mode bit 0 selects CPHA. CPOL f
 
 ## Limits
 
-Supply a JESD216 basic parameter image for automatic geometry. Density is limited to the 32-bit byte address space. Device-specific protection and timing need part data. See [extension API](extensions.md) for details. No qualification results.
+Supply a JESD216 basic parameter image for automatic geometry. Configure bank select and readback for 32-bit or 40-bit banked addressing. Device-specific protection and timing need part data. See [extension API](extensions.md) for details. No qualification results.
 
 ## Companion API
 
@@ -70,3 +70,8 @@ Each observation is a packet snapshot with a monotonically increasing ticket and
 ## SPI mixed-rate phase plans
 
 See [timing, ownership and UVM example](serial_timing.md).
+
+
+## Banked NOR
+
+See [bank selection, transfer splitting and passive decoding](banks.md).

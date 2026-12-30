@@ -69,3 +69,8 @@ See [response policy and reset behavior](spec/responder.md).
 ## SPI mixed-rate phase plans
 
 See [timing, ownership and UVM example](spec/serial_timing.md).
+
+
+## Banked NOR
+
+See [bank selection, transfer splitting and passive decoding](spec/banks.md).
