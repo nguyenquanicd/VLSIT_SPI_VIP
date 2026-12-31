@@ -675,3 +675,137 @@ class spi_nor_protection_cmd extends spi_service_item;
   endtask
 endclass
 typedef spi_service_seq #(spi_nor_protection_cmd) spi_nor_protection_seq;
+
+
+class spi_guarded_erase_cmd extends spi_service_item;
+  `uvm_object_utils(spi_guarded_erase_cmd)
+  bit [1:0] p_mode; // input
+  bit p_four_byte; // input
+  bit p_banked; // input
+  byte unsigned p_select_op; // input
+  byte unsigned p_read_bank_op; // input
+  bit p_bank_wren; // input
+  bit [39:0] p_start_addr; // input
+  longint unsigned p_length; // input
+  int unsigned p_max_commands; // input
+  int unsigned p_polls; // input
+  byte unsigned p_flag_op; // input
+  longint unsigned p_lock_first[$]; // input
+  longint unsigned p_lock_limit[$]; // input
+  byte unsigned p_guard_op; // input
+  byte unsigned p_guard_mask; // input
+  byte unsigned p_guard_code; // input
+  longint unsigned p_first; // input
+  longint unsigned p_limit; // input
+  bit p_complement; // input
+  bit p_skip_locked; // input
+  bit p_execute_plan; // input
+  logic [7:0] p_observed; // output
+  bit [39:0] p_addresses[$]; // output
+  byte unsigned p_opcodes[$]; // output
+  int unsigned p_spans[$]; // output
+  longint unsigned p_skipped; // output
+  longint unsigned p_completed; // output
+  int p_status; // output
+  function new(string name="spi_guarded_erase_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_guarded_erase_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_four_byte=src.p_four_byte;
+    p_banked=src.p_banked;
+    p_select_op=src.p_select_op;
+    p_read_bank_op=src.p_read_bank_op;
+    p_bank_wren=src.p_bank_wren;
+    p_start_addr=src.p_start_addr;
+    p_length=src.p_length;
+    p_max_commands=src.p_max_commands;
+    p_polls=src.p_polls;
+    p_flag_op=src.p_flag_op;
+    p_lock_first=src.p_lock_first;
+    p_lock_limit=src.p_lock_limit;
+    p_guard_op=src.p_guard_op;
+    p_guard_mask=src.p_guard_mask;
+    p_guard_code=src.p_guard_code;
+    p_first=src.p_first;
+    p_limit=src.p_limit;
+    p_complement=src.p_complement;
+    p_skip_locked=src.p_skip_locked;
+    p_execute_plan=src.p_execute_plan;
+    p_observed=src.p_observed;
+    p_addresses=src.p_addresses;
+    p_opcodes=src.p_opcodes;
+    p_spans=src.p_spans;
+    p_skipped=src.p_skipped;
+    p_completed=src.p_completed;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_guarded_erase_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_four_byte!==other.p_four_byte) return 0;
+    if(p_banked!==other.p_banked) return 0;
+    if(p_select_op!==other.p_select_op) return 0;
+    if(p_read_bank_op!==other.p_read_bank_op) return 0;
+    if(p_bank_wren!==other.p_bank_wren) return 0;
+    if(p_start_addr!==other.p_start_addr) return 0;
+    if(p_length!==other.p_length) return 0;
+    if(p_max_commands!==other.p_max_commands) return 0;
+    if(p_polls!==other.p_polls) return 0;
+    if(p_flag_op!==other.p_flag_op) return 0;
+    if(p_lock_first!==other.p_lock_first) return 0;
+    if(p_lock_limit!==other.p_lock_limit) return 0;
+    if(p_guard_op!==other.p_guard_op) return 0;
+    if(p_guard_mask!==other.p_guard_mask) return 0;
+    if(p_guard_code!==other.p_guard_code) return 0;
+    if(p_first!==other.p_first) return 0;
+    if(p_limit!==other.p_limit) return 0;
+    if(p_complement!==other.p_complement) return 0;
+    if(p_skip_locked!==other.p_skip_locked) return 0;
+    if(p_execute_plan!==other.p_execute_plan) return 0;
+    if(p_observed!==other.p_observed) return 0;
+    if(p_addresses!==other.p_addresses) return 0;
+    if(p_opcodes!==other.p_opcodes) return 0;
+    if(p_spans!==other.p_spans) return 0;
+    if(p_skipped!==other.p_skipped) return 0;
+    if(p_completed!==other.p_completed) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.guarded_erase(p_mode,
+      p_four_byte,
+      p_banked,
+      p_select_op,
+      p_read_bank_op,
+      p_bank_wren,
+      p_start_addr,
+      p_length,
+      p_max_commands,
+      p_polls,
+      p_flag_op,
+      p_lock_first,
+      p_lock_limit,
+      p_guard_op,
+      p_guard_mask,
+      p_guard_code,
+      p_first,
+      p_limit,
+      p_complement,
+      p_skip_locked,
+      p_execute_plan,
+      p_observed,
+      p_addresses,
+      p_opcodes,
+      p_spans,
+      p_skipped,
+      p_completed,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_guarded_erase_cmd) spi_guarded_erase_seq;

@@ -55,3 +55,7 @@ See [SFDP discovery and erase planning](sector_map.md) for mixed-region flash, c
 ## NOR protection
 
 See [register-controlled protection](protection.md) for absolute and complemented regions, masked writes and freeze behavior.
+
+## Protection-aware erase planning
+
+See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.

@@ -48,3 +48,7 @@ The controller does not infer write protection or timing from the sector map. Co
 ## NOR protection
 
 See [register-controlled protection](protection.md) for absolute and complemented regions, masked writes and freeze behavior.
+
+## Protection-aware erase planning
+
+See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.

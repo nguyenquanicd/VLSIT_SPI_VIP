@@ -42,3 +42,7 @@ The responder checks the register in addition to protect() sectors. A program is
 nor_protection waits for idle, reads the register and updates only the requested bits. A zero mask reads only. An unchanged byte skips WREN and writing. For changes it sends WREN, writes the merged byte, polls again and compares the entire readback. Inspect prior_value, observed and status. A poll timeout gives 3 and an unknown or mismatched readback gives 4. Set the UVM watchdog for all frames. Readback cannot establish device-specific behavior on an absent or unresponsive part.
 
 Static compilation only. Functional qualification is pending.
+
+## Protection-aware erase planning
+
+See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.

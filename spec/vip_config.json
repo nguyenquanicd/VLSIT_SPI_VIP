@@ -65,10 +65,12 @@
     "spi_discover_sfdp_seq",
     "spi_detect_sfdp_seq",
     "spi_erase_range_seq",
-    "spi_nor_protection_seq"
+    "spi_nor_protection_seq",
+    "spi_guarded_erase_seq"
   ],
   "monitor_extension": "Phase completion and bit tails",
   "responder_api": "post_key",
   "responder_policy": "Opcode-specific payloads",
-  "serial_timing": "SPI mixed-rate phase plans"
+  "serial_timing": "SPI mixed-rate phase plans",
+  "guarded_erase": "Absolute lock intervals, masked protection readback and exact SFDP erase planning across banks"
 }

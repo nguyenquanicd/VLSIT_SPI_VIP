@@ -476,3 +476,106 @@ task automatic nor_protection(input bit [1:0] mode,input byte unsigned read_op,w
   observed=payload[0];
   if(observed!==desired) status=4;
 endtask
+
+
+// The controller receives its own protection profile. Never inspect peer state.
+task automatic read_erase_guard(input bit [1:0] mode,input int unsigned polls,
+    input byte unsigned guard_op,guard_mask,guard_code,
+    output logic [7:0] observed,output int status);
+  logic [7:0] data_q[$];
+  observed='x;
+  nor_wait(mode,polls,status);
+  if(status) return;
+  data_q.push_back(0);
+  nor_frame(mode,'{guard_op},1,1,0,data_q,status);
+  if(status) return;
+  observed=data_q[0];
+  if($isunknown(observed) || (observed & guard_mask)!=guard_code) status=7;
+endtask
+
+// Absolute, half-open lock intervals may overlap and need not be sorted.
+// Zero guard_mask selects an exclusively static lock list.
+task automatic guarded_erase(input bit [1:0] mode,input bit four_byte,banked,
+    input byte unsigned select_op,read_bank_op,input bit bank_wren,
+    input bit [39:0] start_addr,input longint unsigned length,
+    input int unsigned max_commands,polls,input byte unsigned flag_op,
+    input longint unsigned lock_first[$],lock_limit[$],
+    input byte unsigned guard_op,guard_mask,guard_code,
+    input longint unsigned first,limit,input bit complement,skip_locked,execute_plan,
+    output logic [7:0] observed,output bit [39:0] addresses[$],
+    output byte unsigned opcodes[$],output int unsigned spans[$],
+    output longint unsigned skipped,completed,output int status);
+  longint unsigned low_q[$],high_q[$],cursor,finish,window,omit;
+  bit [39:0] places[$];
+  byte unsigned ops[$],part_ops[$];
+  int unsigned units[$],part_units[$];
+  observed='x; status=1; skipped=0; completed=0;
+  addresses.delete(); opcodes.delete(); spans.delete();
+  if(geometry==null || !length || !max_commands || lock_first.size()!=lock_limit.size()) return;
+  if((four_byte && geometry.address_mode==0) || (!four_byte && geometry.address_mode==2)) return;
+  cursor=start_addr; window=four_byte?64'h100000000:64'h1000000;
+  if(cursor>=geometry.capacity || length>geometry.capacity-cursor ||
+     cursor+length>window*(banked?256:1)) return;
+  if((execute_plan || guard_mask) && !polls) return;
+  if(banked && (select_op==read_bank_op || select_op inside {0,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a} ||
+     read_bank_op inside {0,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a} ||
+     flag_op inside {select_op,read_bank_op})) return;
+  if(flag_op inside {8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a}) return;
+  low_q=lock_first; high_q=lock_limit;
+  foreach(low_q[i]) if(low_q[i]>=high_q[i] || high_q[i]>geometry.capacity) return;
+  if(guard_mask) begin
+    if((guard_code & ~guard_mask) || first>limit || limit>geometry.capacity ||
+       guard_op inside {0,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a,flag_op} ||
+       (banked && guard_op inside {select_op,read_bank_op})) return;
+    if(complement) begin
+      if(first) begin low_q.push_back(0); high_q.push_back(first); end
+      if(limit<geometry.capacity) begin low_q.push_back(limit); high_q.push_back(geometry.capacity); end
+    end else if(first<limit) begin low_q.push_back(first); high_q.push_back(limit); end
+  end else if(guard_code || first || limit || complement) return;
+  foreach(geometry.sizes[op]) begin
+    if((guard_mask && op==guard_op) || (flag_op && op==flag_op) ||
+       (banked && op inside {select_op,read_bank_op})) return;
+  end
+  finish=cursor+length; omit=0;
+  if(!skip_locked) foreach(low_q[i]) begin
+    if(cursor<high_q[i] && low_q[i]<finish) begin status=6; return; end
+  end
+  while(cursor<finish) begin
+    longint unsigned stop_at,blocked_to;
+    stop_at=finish; blocked_to=cursor;
+    foreach(low_q[i]) begin
+      if(low_q[i]<=cursor && high_q[i]>blocked_to) blocked_to=high_q[i];
+      if(low_q[i]>cursor && low_q[i]<stop_at) stop_at=low_q[i];
+    end
+    if(blocked_to>cursor) begin
+      if(blocked_to>finish) blocked_to=finish;
+      omit+=blocked_to-cursor; cursor=blocked_to;
+      continue;
+    end
+    if(ops.size()>=max_commands ||
+       !plan_erase(cursor[39:0],stop_at-cursor,four_byte,banked,max_commands-ops.size(),
+                   part_ops,part_units)) return;
+    foreach(part_ops[j]) begin
+      if(part_ops[j] inside {0,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a}) return;
+      places.push_back(cursor[39:0]); ops.push_back(part_ops[j]); units.push_back(part_units[j]);
+      cursor+=part_units[j];
+    end
+  end
+  if(guard_mask) begin
+    read_erase_guard(mode,polls,guard_op,guard_mask,guard_code,observed,status);
+    if(status) return;
+  end
+  addresses=places; opcodes=ops; spans=units; skipped=omit; status=0;
+  if(!execute_plan) return;
+  foreach(ops[i]) begin
+    longint unsigned done;
+    if(i && guard_mask) begin
+      read_erase_guard(mode,polls,guard_op,guard_mask,guard_code,observed,status);
+      if(status) return;
+    end
+    erase_range(mode,four_byte,banked,select_op,read_bank_op,bank_wren,
+                places[i],units[i],1,polls,flag_op,1,part_ops,part_units,done,status);
+    if(status) return;
+    completed+=done;
+  end
+endtask
