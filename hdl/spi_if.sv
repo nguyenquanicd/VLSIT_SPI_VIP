@@ -165,6 +165,8 @@ interface spi_if(input logic clk, rst_n);
   timeunit 1ns; timeprecision 1ps;
   // Only the active agent calls idle and transfer. Wire inputs to external pins.
   logic cs_n;
+  int unsigned selected_device=0;
+  int unsigned device_count=1;
   logic sclk;
   logic [7:0] dq_out;
   logic [7:0] dq_oe;
@@ -194,8 +196,19 @@ interface spi_if(input logic clk, rst_n);
   endtask
   clocking mon @(posedge clk);
     default input #1step;
-    input rst_n, cs_n, sclk, dq_out, dq_oe, dq_in;
+    input rst_n, cs_n, sclk, dq_out, dq_oe, dq_in, selected_device;
   endclocking
   spi_checker u_checker (.*);
   `include "spi_block.svh"
 endinterface
+
+// One active-low chip select for each target on a shared clock/data bus.
+module spi_cs_router #(parameter int N=2)(
+    input logic rst_n,cs_n,input logic [31:0] selected_device,
+    output wire [N-1:0] device_cs_n);
+  timeunit 1ns; timeprecision 1ps;
+  initial if(N<1) $fatal(1,"SPI router requires at least one device");
+  for(genvar i=0;i<N;i++) begin : device_select
+    assign device_cs_n[i]=!(rst_n===1 && cs_n===0 && selected_device===32'(i));
+  end
+endmodule

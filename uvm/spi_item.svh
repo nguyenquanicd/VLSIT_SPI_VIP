@@ -122,6 +122,7 @@ class spi_item extends uvm_sequence_item;
 endclass
 
 class spi_sample extends uvm_sequence_item;
+  int unsigned selected_device;
   `uvm_object_utils(spi_sample)
   logic cs_n;
   logic sclk;

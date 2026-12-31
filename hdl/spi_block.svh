@@ -660,9 +660,15 @@ task automatic word_stream(input bit [1:0] mode,
 endtask
 
 task automatic selection_train(inout spi_service_types::transfer_t train[$],
-    output int unsigned codes[$],output int unsigned completed,status);
+    output int unsigned codes[$],output int unsigned completed,status,
+    input int unsigned devices[$]={});
+  int unsigned prior_device;
   status=1; completed=0; codes.delete();
-  if(!train.size()) return;
+  if(!train.size() || (devices.size() && devices.size()!=train.size())) return;
+  if(devices.size() && cs_n!==1) return;
+  if(devices.size() && $isunknown(device_count)) return;
+  foreach(devices[i]) if($isunknown(devices[i]) || devices[i]>=device_count) return;
+  prior_device=selected_device;
   foreach(train[i]) begin
     longint unsigned count;
     if(train[i].words.size()) begin
@@ -680,6 +686,7 @@ task automatic selection_train(inout spi_service_types::transfer_t train[$],
   foreach(train[i]) begin
     int rc;
     train[i].rx.delete(); train[i].flags.delete(); train[i].offsets.delete();
+    if(devices.size()) selected_device=devices[i];
     dq_oe=0; sclk=train[i].clock_mode[1];
     repeat(train[i].idle_ticks) tick();
     if(train[i].words.size()) begin
@@ -702,4 +709,5 @@ task automatic selection_train(inout spi_service_types::transfer_t train[$],
     completed++; codes.push_back(rc);
     if(rc && !status) status=rc;
   end
+  if(devices.size()) selected_device=prior_device;
 endtask

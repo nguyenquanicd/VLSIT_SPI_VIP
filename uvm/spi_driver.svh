@@ -10,9 +10,11 @@ class spi_driver extends uvm_driver #(spi_item);
   task run_phase(uvm_phase phase);
     spi_service_item service;
     bit done,reset_seen;
+    int unsigned saved_device;
     cfg.vif.idle();
     forever begin
       seq_item_port.get_next_item(req);
+      saved_device=cfg.vif.selected_device;
       done=0; reset_seen=0; req.started=$time; req.aborted=0;
       req.result='0;
       req.status=0;
@@ -50,6 +52,7 @@ class spi_driver extends uvm_driver #(spi_item);
       if(!done) begin
         req.status=4;
         cfg.vif.idle();
+        cfg.vif.selected_device=saved_device;
         if(!reset_seen) `uvm_error("TIMEOUT","Transaction watchdog expired")
       end
       post_drive(req);

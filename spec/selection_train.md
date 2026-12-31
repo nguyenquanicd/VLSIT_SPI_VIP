@@ -35,3 +35,7 @@ The example sends two mode 0 bytes then a mode 3 full-duplex 13-bit word. The ta
 
 
 Runtime qualification remains NOT_RUN.
+
+## Multiple chip selects
+
+See [Route mixed SPI selections to individual devices and tag captured frames](multi_select.md). Runtime qualification remains NOT_RUN.

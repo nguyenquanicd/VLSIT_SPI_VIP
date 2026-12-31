@@ -35,3 +35,7 @@ See [SFDP discovery and erase planning](sector_map.md) for mixed-region flash, c
 ## NOR protection
 
 See [register-controlled protection](protection.md) for absolute and complemented regions, masked writes and freeze behavior.
+
+## Multiple chip selects
+
+See [Route mixed SPI selections to individual devices and tag captured frames](multi_select.md). Runtime qualification remains NOT_RUN.

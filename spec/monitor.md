@@ -56,3 +56,7 @@ Use [post_words and set_words](word_stream.md#responder-and-passive-monitor) for
 ## Selection trains
 
 See [Queue SPI clock modes and mixed word and byte selections](selection_train.md). Runtime qualification remains NOT_RUN.
+
+## Multiple chip selects
+
+See [Route mixed SPI selections to individual devices and tag captured frames](multi_select.md). Runtime qualification remains NOT_RUN.

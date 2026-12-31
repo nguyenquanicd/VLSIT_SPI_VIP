@@ -4,6 +4,7 @@ class spi_transfer extends uvm_sequence_item;
   time started,finished;
   bit aborted_by_reset,malformed,queued_layout;
   bit [1:0] clock_mode;
+  int unsigned selected_device;
   longint unsigned start_cycle;
   logic [31:0] words[$];
   logic [7:0] returned[$];
@@ -25,6 +26,7 @@ class spi_transfer extends uvm_sequence_item;
     aborted_by_reset=source.aborted_by_reset;
     malformed=source.malformed;
     start_cycle=source.start_cycle;
+    selected_device=source.selected_device;
     queued_layout=source.queued_layout; clock_mode=source.clock_mode;
     words=source.words;
     returned=source.returned;
@@ -37,6 +39,7 @@ class spi_transfer extends uvm_sequence_item;
   virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
     spi_transfer other;
     if(!$cast(other,rhs) || other==null) return 0;
+    if(selected_device!=other.selected_device) return 0;
     if(clock_mode!=other.clock_mode || queued_layout!=other.queued_layout) return 0;
     if(words!==other.words) return 0;
     if(returned!==other.returned) return 0;
@@ -59,7 +62,7 @@ class spi_transfer extends uvm_sequence_item;
     text={text,$sformatf(" valid_bits=%0h",valid_bits)};
     text={text,$sformatf(" nor_address=%0h",nor_address)};
     text={text,$sformatf(" nor_address_valid=%0h",nor_address_valid)};
-    text={text," ",reason};
+    text={text,$sformatf(" selected_device=%0d",selected_device)," ",reason};
     return text;
   endfunction
   virtual function void do_record(uvm_recorder recorder);
@@ -75,6 +78,7 @@ class spi_transfer extends uvm_sequence_item;
     recorder.record_field("valid_bits",valid_bits,$bits(valid_bits),UVM_HEX);
     recorder.record_field("nor_address",nor_address,$bits(nor_address),UVM_HEX);
     recorder.record_field("nor_address_valid",nor_address_valid,$bits(nor_address_valid),UVM_HEX);
+    recorder.record_field("selected_device",selected_device,32,UVM_DEC);
     recorder.record_string("reason",reason);
   endfunction
   function new(string name="spi_transfer");
@@ -157,6 +161,7 @@ class spi_monitor extends uvm_monitor;
       pkt=spi_sample::type_id::create("pkt");
       pkt.stamp=$time;
       pkt.cs_n=cfg.vif.mon.cs_n;
+      pkt.selected_device=cfg.vif.mon.selected_device;
       pkt.sclk=cfg.vif.mon.sclk;
       pkt.dq_out=cfg.vif.mon.dq_out;
       pkt.dq_oe=cfg.vif.mon.dq_oe;
@@ -269,6 +274,10 @@ class spi_monitor extends uvm_monitor;
     end
     if(frame==null) begin
       frame=begin_transfer("cs");
+      frame.selected_device=p.selected_device;
+      if($isunknown(p.selected_device)) begin
+        frame.malformed=1; frame.reason="Unknown device at CS assertion";
+      end
       frame.queued_layout=cfg.layouts.size()!=0;
       if(frame.queued_layout) layout=cfg.layouts.pop_front();
       else begin
@@ -286,6 +295,10 @@ class spi_monitor extends uvm_monitor;
       if(layout.words.size()) dummy=layout.words[0].gap;
       skip_trailing=0; advance_phase();
       return;
+    end
+    if(p.selected_device!==frame.selected_device) begin
+      frame.malformed=1; frame.reason="Device changed while CS asserted";
+      publish(frame); frame=null; await_deselect=1; return;
     end
     if($isunknown(p.sclk)) begin frame.malformed=1; return; end
     if(!transition) return;

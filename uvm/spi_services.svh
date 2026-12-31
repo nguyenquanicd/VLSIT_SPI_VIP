@@ -938,6 +938,7 @@ typedef spi_service_seq #(spi_word_stream_cmd) spi_word_stream_seq;
 class spi_selection_train_cmd extends spi_service_item;
   `uvm_object_utils(spi_selection_train_cmd)
   spi_service_types::transfer_t p_train[$]; // inout
+  int unsigned p_devices[$];
   int unsigned p_codes[$]; // output
   int unsigned p_completed; // output
   int unsigned p_status; // output
@@ -949,6 +950,7 @@ class spi_selection_train_cmd extends spi_service_item;
     if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
     super.do_copy(rhs);
     p_train=src.p_train;
+    p_devices=src.p_devices;
     p_codes=src.p_codes;
     p_completed=src.p_completed;
     p_status=src.p_status;
@@ -956,7 +958,7 @@ class spi_selection_train_cmd extends spi_service_item;
   virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
     spi_selection_train_cmd other;
     if(!$cast(other,rhs) || other==null) return 0;
-    if(p_train!==other.p_train) return 0;
+    if(p_train!==other.p_train || p_devices!==other.p_devices) return 0;
     if(p_codes!==other.p_codes) return 0;
     if(p_completed!==other.p_completed) return 0;
     if(p_status!==other.p_status) return 0;
@@ -966,7 +968,7 @@ class spi_selection_train_cmd extends spi_service_item;
     bus.selection_train(p_train,
       p_codes,
       p_completed,
-      p_status);
+      p_status,p_devices);
     status=p_status;
   endtask
 endclass
