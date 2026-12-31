@@ -48,3 +48,7 @@ See [timing, ownership and UVM example](serial_timing.md).
 ## Banked NOR
 
 See [bank selection, transfer splitting and passive decoding](banks.md).
+
+## SPI word plans
+
+Use [post_words and set_words](word_stream.md#responder-and-passive-monitor) for non-byte-aligned words, serial duplex and shared DQ0 reads. Byte and word plans share a FIFO. Use the posting tasks to access the updated mailbox. Runtime qualification remains NOT_RUN.

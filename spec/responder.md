@@ -95,3 +95,7 @@ See [register-controlled protection](protection.md) for absolute and complemente
 ## NOR deep power-down
 
 See [timed sleep, release and signature reads](power.md) for the optional responder policy and nor_power controller service.
+
+## SPI word plans
+
+Use [post_words and set_words](word_stream.md#responder-and-passive-monitor) for non-byte-aligned words, serial duplex and shared DQ0 reads. Byte and word plans share a FIFO. Use the posting tasks to access the updated mailbox. Runtime qualification remains NOT_RUN.

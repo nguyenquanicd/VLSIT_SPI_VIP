@@ -109,3 +109,7 @@ See [timed sleep, release and signature reads](spec/power.md) for the optional r
 ## Variable-length SPI words
 
 See [word_stream](spec/word_stream.md) for mixed widths, rates and directions within one CS interval. Qualification remains NOT_RUN.
+
+## SPI word plans
+
+Use [post_words and set_words](spec/word_stream.md#responder-and-passive-monitor) for non-byte-aligned words, serial duplex and shared DQ0 reads. Byte and word plans share a FIFO. Use the posting tasks to access the updated mailbox. Runtime qualification remains NOT_RUN.

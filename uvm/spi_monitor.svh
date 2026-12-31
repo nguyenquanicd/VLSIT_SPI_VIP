@@ -9,7 +9,7 @@ class spi_transfer extends uvm_sequence_item;
   logic [7:0] enables[$];
   logic [39:0] nor_address;
   bit nor_address_valid;
-  int unsigned valid_bits;
+  longint unsigned valid_bits;
   string reason;
   `uvm_object_utils(spi_transfer)
   virtual function void do_copy(uvm_object rhs);
@@ -161,7 +161,8 @@ class spi_monitor extends uvm_monitor;
 
   transfer_t frame;
   logic last_sclk;
-  int phase_index,byte_index,position,dummy;
+  int phase_index,byte_index,position;
+  int unsigned dummy;
   logic [7:0] observed_bank;
   bit auto_nor;
   int address_count;
@@ -198,6 +199,48 @@ class spi_monitor extends uvm_monitor;
     end
     skip_launch=cfg.monitor_mode[0];
   endfunction
+  // Store each logical word low byte first, independently of serial order.
+  function void decode_word_edge(spi_sample p);
+    int unsigned n,idx,size_bits,dir;
+    logic [7:0] expected_oe;
+    if(phase_index>=cfg.word_plan.size()) begin
+      frame.malformed=1; frame.reason="extra word data"; return;
+    end
+    n=cfg.word_plan[phase_index].lanes;
+    size_bits=cfg.word_plan[phase_index].width;
+    dir=cfg.word_plan[phase_index].direction;
+    if(dummy) begin
+      if(p.dq_oe!==0) begin frame.malformed=1; frame.reason="driven gap"; end
+      dummy--; return;
+    end
+    if(!cfg.word_plan[phase_index].ddr) begin
+      if(skip_launch) begin skip_launch=0; return; end
+      skip_launch=cfg.monitor_mode[0];
+      skip_trailing=!cfg.monitor_mode[0];
+    end
+    expected_oe=(dir inside {0,2})?((1<<n)-1):0;
+    if(p.dq_oe!==expected_oe) begin frame.malformed=1; frame.reason="word direction"; end
+    if(!position) begin
+      byte_index=frame.words.size();
+      repeat((size_bits+7)/8) begin
+        frame.words.push_back(0); frame.returned.push_back(0); frame.enables.push_back(0);
+      end
+    end
+    idx=cfg.word_plan[phase_index].lsb?position:size_bits-n-position;
+    for(int k=0;k<n;k++) begin
+      int unsigned b,pos;
+      b=byte_index+(idx+k)/8; pos=(idx+k)%8;
+      frame.words[b][pos]=p.dq_out[k];
+      frame.returned[b][pos]=p.dq_in[(n==1 && dir!=3)?1:k];
+      frame.enables[b][pos]=p.dq_oe[k];
+    end
+    frame.valid_bits+=n; position+=n;
+    if(position==size_bits) begin
+      position=0; phase_index++; skip_launch=cfg.monitor_mode[0];
+      if(phase_index<cfg.word_plan.size()) dummy=cfg.word_plan[phase_index].gap;
+    end
+  endfunction
+
   function void decode_step(spi_sample p);
 
     bit transition,leading,ddr,lsb;
@@ -206,7 +249,7 @@ class spi_monitor extends uvm_monitor;
     if(p.cs_n!==0) begin
       if(frame!=null) begin
         frame.malformed|=(!cfg.allow_partial_byte && position!=0) ||
-          (phase_index<cfg.phases.size()) || skip_trailing || p.cs_n!==1;
+          (phase_index<cfg.phases.size()) || (phase_index<cfg.word_plan.size()) || skip_trailing || p.cs_n!==1;
         if(auto_nor) finish_nor();
         publish(frame); frame=null;
       end
@@ -214,16 +257,18 @@ class spi_monitor extends uvm_monitor;
     end
     if(frame==null) begin
       frame=begin_transfer("cs");
-      auto_nor=cfg.monitor_nor && !cfg.phases.size();
+      auto_nor=cfg.monitor_nor && !cfg.phases.size() && !cfg.word_plan.size();
       address_count=cfg.monitor_four_byte?4:3;
       phase_index=0; byte_index=0; position=0;
       dummy=cfg.phases.size()?cfg.phases[0].dummy_edges:0;
+      if(cfg.word_plan.size()) dummy=cfg.word_plan[0].gap;
       skip_trailing=0; advance_phase();
       return;
     end
     if($isunknown(p.sclk)) begin frame.malformed=1; return; end
     if(!transition) return;
     if(skip_trailing) begin skip_trailing=0; return; end
+    if(cfg.word_plan.size()) begin decode_word_edge(p); return; end
     if(dummy>0) begin dummy--; if(!dummy) advance_phase(); return; end
     leading=p.sclk!==cfg.monitor_mode[1];
     width=cfg.monitor_lanes; ddr=cfg.monitor_ddr; lsb=cfg.monitor_lsb;

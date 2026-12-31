@@ -9,7 +9,7 @@ package spi_responder_pkg;
     bit [31:0] id,meta,code;
     bit write;
     int unsigned delay_cycles,count;
-    logic [31:0] data[$],mask[$],side[$];
+    logic [31:0] data[$],mask[$],side[$],returned[$];
     function logic [31:0] word(int unsigned i);
       return i<data.size()?data[i]:0;
     endfunction
@@ -490,13 +490,76 @@ interface spi_responder_if  (
 
   typedef spi_service_types::phase_t phase_t;
   typedef phase_t plan_t[$];
-  mailbox #(plan_t) plans=new();
+  typedef spi_service_types::word_t word_plan_t[$];
+  typedef struct {plan_t phases; word_plan_t words;} selection_t;
+  mailbox #(selection_t) plans=new();
+
+  task automatic post_words(input word_plan_t plan);
+    selection_t selection;
+    if(!spi_service_types::valid_words(plan,1)) $fatal(1,"Invalid SPI word plan");
+    selection.words=plan;
+    plans.put(selection);
+  endtask
+
+  task automatic respond_words(input word_plan_t plan);
+    packet q;
+    bit complete;
+    q=new(); q.meta=mode; complete=0; dq_oe=0;
+    fork
+      begin
+        foreach(plan[i]) begin
+          int unsigned n,bits_n,pin_base;
+          logic [31:0] received[$];
+          bit transmit,receive;
+          n=plan[i].lanes; bits_n=plan[i].width;
+          transmit=plan[i].direction!=0;
+          receive=plan[i].direction inside {0,2};
+          pin_base=(n==1 && plan[i].direction!=3)?1:0;
+          repeat((bits_n+31)/32) received.push_back(0);
+          dq_oe=0;
+          repeat(plan[i].gap) @(sclk);
+          for(int unsigned j=0;j<bits_n;j+=n) begin
+            int unsigned idx;
+            idx=plan[i].lsb?j:bits_n-n-j;
+            if(!plan[i].ddr && mode[0]) @(sclk);
+            if(transmit) begin
+              dq_out=(plan[i].reply[idx/32]>>(idx%32))<<pin_base;
+              dq_oe=((1<<n)-1)<<pin_base;
+            end
+            @(sclk);
+            if(receive) for(int k=0;k<n;k++)
+              received[(idx+k)/32][(idx+k)%32]=dq_in[k];
+            @(posedge clk);
+            if(!plan[i].ddr && !mode[0]) @(sclk);
+          end
+          foreach(received[k]) begin
+            logic [31:0] valid_mask,value;
+            valid_mask='1;
+            if(k==received.size()-1 && bits_n%32) valid_mask=valid_mask>>(32-bits_n%32);
+            value=transmit?(plan[i].reply[k]&valid_mask):0;
+            q.data.push_back(receive?received[k]:value);
+            q.returned.push_back(value);
+            q.mask.push_back(transmit?valid_mask:0);
+            q.side.push_back(i); q.count++;
+          end
+        end
+        dq_oe=0; complete=1;
+        forever begin @(sclk); if(cs_n===0) q.code=2; end
+      end
+      @(posedge cs_n);
+    join_any
+    disable fork;
+    if(!complete) q.code=1;
+    idle(); notify_request(q);
+  endtask
 
   task automatic post_phases(input plan_t plan);
+    selection_t selection;
     if(!plan.size()) $fatal(1,"Empty SPI plan");
     foreach(plan[i]) if(!(plan[i].lanes inside {1,2,4,8}))
       $fatal(1,"Invalid SPI lane count");
-    plans.put(plan);
+    selection.phases=plan;
+    plans.put(selection);
   endtask
 
   task automatic respond_phases(input plan_t plan);
@@ -546,7 +609,7 @@ interface spi_responder_if  (
 
   task automatic respond();
     packet q,r;
-    plan_t plan;
+    selection_t selection;
     wait(cs_n===0);
     if(flash_enabled && power_enabled) begin
       finish_array();
@@ -554,7 +617,11 @@ interface spi_responder_if  (
       frame_busy=pending_array || suspended || $realtime<busy_until;
     end
     if(!(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
-       plans.try_get(plan)) begin respond_phases(plan); return; end
+       plans.try_get(selection)) begin
+      if(selection.words.size()) respond_words(selection.words);
+      else respond_phases(selection.phases);
+      return;
+    end
     q=new(); if(flash_enabled) r=new(); else next_reply(r);
     fork
       begin
@@ -663,7 +730,7 @@ interface spi_responder_if  (
   endtask
   function automatic void discard_queued();
     packet old;
-    plan_t old_plan;
+    selection_t old_plan;
     while(plans.try_get(old_plan)) begin end
     by_key.delete();
     while(requests.try_get(old)) begin end

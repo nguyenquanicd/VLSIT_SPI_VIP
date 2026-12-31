@@ -7,6 +7,28 @@ typedef struct {
   int unsigned dummy_edges;
   logic [7:0] bytes[$];
 } phase_t;
+
+typedef struct {
+  int unsigned lanes,width,direction,gap;
+  bit ddr,lsb;
+  logic [31:0] reply[$];
+} word_t;
+
+function automatic bit valid_words(input word_t plan[$],input bit require_reply);
+  longint unsigned bytes_needed;
+  bytes_needed=0;
+  if(!plan.size()) return 0;
+  foreach(plan[i]) begin
+    if(!(plan[i].lanes inside {1,2,4,8}) || !plan[i].width ||
+       plan[i].width>32'h7fffffff || plan[i].direction>3 ||
+       (plan[i].direction>=2 && plan[i].lanes!=1)) return 0;
+    if(plan[i].width%plan[i].lanes) return 0;
+    if(require_reply && plan[i].direction!=0 &&
+       plan[i].reply.size()!=(plan[i].width+31)/32) return 0;
+    bytes_needed+=(plan[i].width+7)/8;
+  end
+  return bytes_needed<=32'h7fffffff;
+endfunction
 // Parsed geometry belongs to one endpoint. Construct a fresh candidate
 // and publish it only after both parameter tables have been validated.
 class nor_geometry;

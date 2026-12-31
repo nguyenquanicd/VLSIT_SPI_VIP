@@ -5,8 +5,16 @@ class spi_cfg extends uvm_object;
   int unsigned max_cycles=200000;
 
   typedef struct {int unsigned lanes,bytes,dummy_edges; bit ddr,lsb;} monitor_phase_t;
-  monitor_phase_t phases[$];
   bit [1:0] monitor_mode;
+  monitor_phase_t phases[$];
+  spi_service_types::word_t word_plan[$];
+  function void set_words(input bit [1:0] clock_mode,input spi_service_types::word_t plan[$]);
+    if(!spi_service_types::valid_words(plan,0))
+      `uvm_fatal("SPI_VIP_CFG","Invalid SPI word plan")
+    phases.delete(); monitor_mode=clock_mode;
+    word_plan=plan;
+    foreach(word_plan[i]) word_plan[i].reply.delete();
+  endfunction
   bit monitor_ddr,monitor_lsb,allow_partial_byte;
   int unsigned monitor_lanes=1;
   // Automatic decoding is used only when no explicit plan is installed.
@@ -17,7 +25,7 @@ class spi_cfg extends uvm_object;
   function void set_plan(input bit [1:0] clock_mode,input spi_service_types::phase_t plan[$]);
     monitor_phase_t entry;
     monitor_mode=clock_mode;
-    phases.delete();
+    word_plan.delete(); phases.delete();
     foreach(plan[i]) begin
       entry.lanes=plan[i].lanes; entry.bytes=plan[i].bytes.size();
       entry.dummy_edges=plan[i].dummy_edges; entry.ddr=plan[i].ddr;
