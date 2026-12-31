@@ -45,3 +45,7 @@ See [register-controlled protection](protection.md) for absolute and complemente
 ## Protection-aware erase planning
 
 See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.
+
+## NOR deep power-down
+
+See [timed sleep, release and signature reads](power.md) for the optional responder policy and nor_power controller service.

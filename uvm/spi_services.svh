@@ -809,3 +809,57 @@ class spi_guarded_erase_cmd extends spi_service_item;
   endtask
 endclass
 typedef spi_service_seq #(spi_guarded_erase_cmd) spi_guarded_erase_seq;
+
+
+class spi_nor_power_cmd extends spi_service_item;
+  `uvm_object_utils(spi_nor_power_cmd)
+  bit [1:0] p_mode; // input
+  bit [1:0] p_action; // input
+  byte unsigned p_enter_cmd; // input
+  byte unsigned p_exit_cmd; // input
+  int unsigned p_dummy_bytes; // input
+  int unsigned p_settle_ns; // input
+  logic [7:0] p_signature; // output
+  int p_status; // output
+  function new(string name="spi_nor_power_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_nor_power_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_action=src.p_action;
+    p_enter_cmd=src.p_enter_cmd;
+    p_exit_cmd=src.p_exit_cmd;
+    p_dummy_bytes=src.p_dummy_bytes;
+    p_settle_ns=src.p_settle_ns;
+    p_signature=src.p_signature;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_nor_power_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_action!==other.p_action) return 0;
+    if(p_enter_cmd!==other.p_enter_cmd) return 0;
+    if(p_exit_cmd!==other.p_exit_cmd) return 0;
+    if(p_dummy_bytes!==other.p_dummy_bytes) return 0;
+    if(p_settle_ns!==other.p_settle_ns) return 0;
+    if(p_signature!==other.p_signature) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.nor_power(p_mode,
+      p_action,
+      p_enter_cmd,
+      p_exit_cmd,
+      p_dummy_bytes,
+      p_settle_ns,
+      p_signature,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_power_cmd) spi_nor_power_seq;

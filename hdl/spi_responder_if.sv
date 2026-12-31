@@ -278,10 +278,67 @@ interface spi_responder_if  (
     protection_frozen=|(reset_value & lock_mask);
     protection_enabled=1; return 1;
   endfunction
+  // Deep power-down policy. Latch admission at CS assertion so that a
+  // frame spanning a transition cannot become valid halfway through.
+  typedef enum {POWER_READY,POWER_ENTERING,POWER_ASLEEP,POWER_WAKING} power_t;
+  bit power_enabled,power_down;
+  byte unsigned sleep_op,wake_op,electronic_id;
+  int unsigned signature_dummy;
+  realtime entry_ns,recovery_ns,power_deadline=0;
+  power_t frame_power;
+  bit frame_busy,frame_partial;
+  longint unsigned power_ignored,sleep_entries,wake_entries;
+
+  function automatic power_t power_state();
+    if(!power_enabled) return POWER_READY;
+    if(power_down) return $realtime<power_deadline?POWER_ENTERING:POWER_ASLEEP;
+    return $realtime<power_deadline?POWER_WAKING:POWER_READY;
+  endfunction
+
+  function automatic void configure_power(input byte unsigned enter_cmd,exit_cmd,id_byte,
+      input realtime enter_ns,exit_ns,input int unsigned dummy_bytes=3);
+    if(running || enter_cmd==exit_cmd || enter_ns<0 || exit_ns<0 || dummy_bytes>255)
+      $fatal(1,"Invalid NOR power policy");
+    for(int i=0;i<2;i++) begin
+      byte unsigned op;
+      op=i?exit_cmd:enter_cmd;
+      if(op inside {8'h02,8'h03,8'h04,8'h05,8'h06,8'h0b,8'h20,8'h32,8'h5a,
+                    8'h60,8'h6b,8'h9f,8'hb7,8'hc7,8'he9,flag_status_opcode,clear_flags_opcode} ||
+         operations.exists(op) || aliases.exists(op) || erase_bytes.exists(op) ||
+         (bank_enabled && op inside {bank_write_opcode,bank_read_opcode}) ||
+         (suspend_enabled && op inside {suspend_opcode,resume_opcode}) ||
+         (protection_enabled && op inside {protection_read_op,protection_write_op}) ||
+         (depth_opcode && op==depth_opcode)) $fatal(1,"NOR power opcode conflict");
+    end
+    sleep_op=enter_cmd; wake_op=exit_cmd; electronic_id=id_byte;
+    entry_ns=enter_ns; recovery_ns=exit_ns; signature_dummy=dummy_bytes;
+    power_enabled=1;
+  endfunction
+
+  function automatic bit power_handles(input packet tr,input byte unsigned op);
+    if(!power_enabled) return 0;
+    if(frame_power==POWER_READY && op!=sleep_op && op!=wake_op) return 0;
+    if(frame_partial) begin power_ignored++; tr.code[8]=1; return 1; end
+    if(frame_power==POWER_READY && !frame_busy && op==sleep_op && tr.data.size()==1) begin
+      power_down=1; power_deadline=$realtime+entry_ns;
+      write_enabled=0; sleep_entries++; return 1;
+    end
+    if((frame_power inside {POWER_ASLEEP,POWER_READY}) && op==wake_op && !frame_busy &&
+        (tr.data.size()==1 || tr.data.size()>=signature_dummy+2)) begin
+      if(frame_power==POWER_ASLEEP) begin
+        power_down=0; power_deadline=$realtime+recovery_ns; wake_entries++;
+      end
+      return 1;
+    end
+    power_ignored++; tr.code[8]=1;
+    return 1;
+  endfunction
+
   function automatic byte unsigned lookup(packet tr,int phase_no);
     longint unsigned a;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
+    if(power_enabled && tr.data[0][7:0]==wake_op) return electronic_id;
     if(protection_enabled && tr.data[0][7:0]==protection_read_op) return protection_value;
     if(bank_enabled && tr.data[0][7:0]==bank_read_opcode) return current_bank;
     if(depth_opcode && tr.data[0][7:0]==depth_opcode)
@@ -320,6 +377,7 @@ interface spi_responder_if  (
     finish_array();
     if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
+    if(power_handles(tr,op)) return;
     if(suspend_enabled && tr.data.size()==1) begin
       if(op==suspend_opcode) begin
         if(pending_array && !suspended) begin
@@ -490,7 +548,13 @@ interface spi_responder_if  (
     packet q,r;
     plan_t plan;
     wait(cs_n===0);
-    if(plans.try_get(plan)) begin respond_phases(plan); return; end
+    if(flash_enabled && power_enabled) begin
+      finish_array();
+      frame_partial=0; frame_power=power_state();
+      frame_busy=pending_array || suspended || $realtime<busy_until;
+    end
+    if(!(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
+       plans.try_get(plan)) begin respond_phases(plan); return; end
     q=new(); if(flash_enabled) r=new(); else next_reply(r);
     fork
       begin
@@ -505,7 +569,9 @@ interface spi_responder_if  (
           if(flash_enabled) begin
             lanes=1;
             if(phase_no==1) begin
-              if(!$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0])) q.data[0]=aliases[q.data[0][7:0]];
+              if((!power_enabled || frame_power==POWER_READY) &&
+                 !$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0]))
+                q.data[0]=aliases[q.data[0][7:0]];
               turnaround=(four_byte && q.data[0]!=8'h5a)?5:4;
               dummy_edges=q.data[0] inside {8'h0b,8'h6b,8'h5a}?16:0;
             end
@@ -536,8 +602,16 @@ interface spi_responder_if  (
             if(flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
             end else if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
+            if(flash_enabled && power_enabled) begin
+              if(!phase_no || frame_power!=POWER_READY || q.data[0]==sleep_op) dq_oe=0;
+              if(phase_no && q.data[0]==wake_op)
+                dq_oe=((frame_power inside {POWER_READY,POWER_ASLEEP}) &&
+                       !frame_busy && phase_no>signature_dummy)?8'h02:0;
+            end
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
-            @(sclk); v|=(dq_in & ((1<<lanes)-1))<<idx;
+            @(sclk);
+            frame_partial=(k+1<n);
+            v|=(dq_in & ((1<<lanes)-1))<<idx;
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
@@ -566,6 +640,7 @@ interface spi_responder_if  (
       disable fork;
       idle();
       current_bank=0; write_enabled=0;
+      power_down=0; power_deadline=0; frame_power=POWER_READY; frame_busy=0;
       protection_value=protection_reset;
       protection_frozen=|(protection_reset & freeze_mask);
       protection_error=0; rejected_protection_writes=0;

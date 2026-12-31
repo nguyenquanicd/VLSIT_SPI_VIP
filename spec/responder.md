@@ -91,3 +91,7 @@ See [SFDP discovery and erase planning](sector_map.md) for mixed-region flash, c
 ## NOR protection
 
 See [register-controlled protection](protection.md) for absolute and complemented regions, masked writes and freeze behavior.
+
+## NOR deep power-down
+
+See [timed sleep, release and signature reads](power.md) for the optional responder policy and nor_power controller service.

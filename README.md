@@ -101,3 +101,7 @@ See [guarded_erase](spec/guarded_erase.md) for strict rejection, optional skippi
 ## Base pin checks
 
 See the [property inventory](spec/pin_checks.md) for strict_pins configuration, signal assumptions and runtime status.
+
+## NOR deep power-down
+
+See [timed sleep, release and signature reads](spec/power.md) for the optional responder policy and nor_power controller service.

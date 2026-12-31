@@ -579,3 +579,24 @@ task automatic guarded_erase(input bit [1:0] mode,input bit four_byte,banked,
     completed+=done;
   end
 endtask
+
+// Action 0 enters deep power-down, 1 releases, 2 releases with ID.
+task automatic nor_power(input bit [1:0] mode,action,
+    input byte unsigned enter_cmd,exit_cmd,input int unsigned dummy_bytes,settle_ns,
+    output logic [7:0] signature,output int status);
+  logic [7:0] header[$],payload[$];
+  status=1; signature='x;
+  if(action==3 || enter_cmd==exit_cmd || dummy_bytes>255) return;
+  header.push_back(action==0?enter_cmd:exit_cmd);
+  if(action==2) begin
+    repeat(dummy_bytes) header.push_back(0);
+    payload.push_back(0);
+  end
+  nor_frame(mode,header,action==2,1,0,payload,status);
+  if(status) return;
+  if(action==2) begin
+    signature=payload[0];
+    if($isunknown(signature)) status=4;
+  end
+  if(settle_ns) #(settle_ns*1ns);
+endtask
