@@ -52,3 +52,7 @@ This example assumes a 32 MiB part with 4 KiB erase support on both sides of a 1
 ~~~
 
 Runtime qualification remains deferred.
+
+## Per-device NOR geometry
+
+See [Keep SPI NOR discovery and erase geometry separate per chip select](device_geometry.md). Runtime qualification remains NOT_RUN.

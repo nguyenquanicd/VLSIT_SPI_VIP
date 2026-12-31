@@ -25,7 +25,11 @@ class spi_driver extends uvm_driver #(spi_item);
           do cfg.vif.tick(); while(cfg.vif.rst_n!==1);
           fork
             begin
-              if(req.inj!=spi_item::NO_FAULT) begin
+              if(req.target_device!==-1 &&
+                 ($isunknown(req.target_device) || req.target_device<0 ||
+                  !cfg.vif.select_device(req.target_device))) begin
+                req.status=1;
+              end else if(req.inj!=spi_item::NO_FAULT) begin
                 cfg.vif.idle();
                 req.exp_chk_id=spi_chk_pkg::CHECK_ID;
                 cfg.vif.cs_n=0; cfg.vif.sclk='x;
@@ -55,6 +59,7 @@ class spi_driver extends uvm_driver #(spi_item);
         cfg.vif.selected_device=saved_device;
         if(!reset_seen) `uvm_error("TIMEOUT","Transaction watchdog expired")
       end
+      if(req.target_device!==-1) cfg.vif.selected_device=saved_device;
       post_drive(req);
       seq_item_port.item_done();
     end

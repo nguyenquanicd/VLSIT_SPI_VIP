@@ -52,3 +52,7 @@ See [register-controlled protection](protection.md) for absolute and complemente
 ## Protection-aware erase planning
 
 See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.
+
+## Per-device NOR geometry
+
+See [Keep SPI NOR discovery and erase geometry separate per chip select](device_geometry.md). Runtime qualification remains NOT_RUN.

@@ -281,8 +281,19 @@ task automatic nor_nested(input bit [1:0] mode,input bit four_byte,
   if(response[0]!==parent_depth[7:0] || response[1]!==expected_count) status=6;
 endtask
 
+// Keep the legacy geometry handle for the default chip select.
 spi_service_types::nor_geometry geometry;
-always @(negedge rst_n) geometry=null;
+spi_service_types::nor_geometry geometry_by_device[int unsigned];
+always @(negedge rst_n) begin
+  geometry=null;
+  geometry_by_device.delete();
+end
+
+function automatic spi_service_types::nor_geometry get_device_geometry(input int unsigned index);
+  if($isunknown({index,device_count}) || index>=device_count) return null;
+  if(index==0) return geometry;
+  return geometry_by_device.exists(index)?geometry_by_device[index]:null;
+endfunction
 
 task automatic fetch_sfdp(input bit [1:0] mode,input spi_service_types::nor_geometry candidate,
     input int unsigned offset,count,output int status);
@@ -316,7 +327,14 @@ task automatic resolve_sfdp(input bit [1:0] mode,input bit automatic_reads,four_
     output int unsigned page_bytes,output byte unsigned map_id,
     output longint unsigned limits[$],output bit [3:0] type_masks[$],output int status);
   spi_service_types::nor_geometry candidate=new();
-  geometry=null; capacity=0; page_bytes=0; map_id=0;
+  int unsigned device;
+  device=selected_device;
+  capacity=0; page_bytes=0; map_id=0;
+  if($isunknown({device,device_count}) || device>=device_count) begin
+    limits.delete(); type_masks.delete(); status=1; return;
+  end
+  if(device==0) geometry=null;
+  else geometry_by_device.delete(device);
   limits.delete(); type_masks.delete();
   fetch_sfdp_tables(mode,candidate,status); if(status) return;
   if(automatic_reads && candidate.map_ptr) begin
@@ -351,11 +369,13 @@ task automatic resolve_sfdp(input bit [1:0] mode,input bit automatic_reads,four_
     end
   end
   if(!candidate.decode(samples)) begin status=1; return; end
-  geometry=candidate; capacity=geometry.capacity;
-  page_bytes=geometry.page_bytes; map_id=geometry.map_id;
-  foreach(geometry.regions[i]) begin
-    limits.push_back(geometry.regions[i].limit);
-    type_masks.push_back(geometry.regions[i].types);
+  if(device==0) geometry=candidate;
+  else geometry_by_device[device]=candidate;
+  capacity=candidate.capacity;
+  page_bytes=candidate.page_bytes; map_id=candidate.map_id;
+  foreach(candidate.regions[i]) begin
+    limits.push_back(candidate.regions[i].limit);
+    type_masks.push_back(candidate.regions[i].types);
   end
 endtask
 
@@ -385,23 +405,25 @@ function automatic bit plan_erase(input bit [39:0] start_addr,input longint unsi
   longint unsigned cursor,window,remaining;
   byte unsigned ops[$];
   int unsigned units[$];
+  spi_service_types::nor_geometry device_map;
+  device_map=get_device_geometry(selected_device);
   opcodes.delete(); spans.delete();
-  if(geometry==null || !length || !max_commands) return 0;
-  if((four_byte && geometry.address_mode==0) || (!four_byte && geometry.address_mode==2)) return 0;
+  if(device_map==null || !length || !max_commands) return 0;
+  if((four_byte && device_map.address_mode==0) || (!four_byte && device_map.address_mode==2)) return 0;
   window=four_byte?64'h100000000:64'h1000000;
   cursor=start_addr; remaining=length;
-  if(cursor>=geometry.capacity || length>geometry.capacity-cursor ||
+  if(cursor>=device_map.capacity || length>device_map.capacity-cursor ||
      cursor+length>window*(banked?256:1)) return 0;
   while(remaining) begin
     int unsigned best;
     byte unsigned chosen;
     best=0;
     if(ops.size()>=max_commands) return 0;
-    foreach(geometry.sizes[op]) begin
+    foreach(device_map.sizes[op]) begin
       int unsigned size_bytes;
-      size_bytes=geometry.sizes[op];
+      size_bytes=device_map.sizes[op];
       if(size_bytes>best && size_bytes<=remaining && size_bytes<=window-cursor%window &&
-         geometry.permits(cursor,op)) begin
+         device_map.permits(cursor,op)) begin
         best=size_bytes; chosen=op;
       end
     end
@@ -509,12 +531,14 @@ task automatic guarded_erase(input bit [1:0] mode,input bit four_byte,banked,
   bit [39:0] places[$];
   byte unsigned ops[$],part_ops[$];
   int unsigned units[$],part_units[$];
+  spi_service_types::nor_geometry device_map;
+  device_map=get_device_geometry(selected_device);
   observed='x; status=1; skipped=0; completed=0;
   addresses.delete(); opcodes.delete(); spans.delete();
-  if(geometry==null || !length || !max_commands || lock_first.size()!=lock_limit.size()) return;
-  if((four_byte && geometry.address_mode==0) || (!four_byte && geometry.address_mode==2)) return;
+  if(device_map==null || !length || !max_commands || lock_first.size()!=lock_limit.size()) return;
+  if((four_byte && device_map.address_mode==0) || (!four_byte && device_map.address_mode==2)) return;
   cursor=start_addr; window=four_byte?64'h100000000:64'h1000000;
-  if(cursor>=geometry.capacity || length>geometry.capacity-cursor ||
+  if(cursor>=device_map.capacity || length>device_map.capacity-cursor ||
      cursor+length>window*(banked?256:1)) return;
   if((execute_plan || guard_mask) && !polls) return;
   if(banked && (select_op==read_bank_op || select_op inside {0,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a} ||
@@ -522,17 +546,17 @@ task automatic guarded_erase(input bit [1:0] mode,input bit four_byte,banked,
      flag_op inside {select_op,read_bank_op})) return;
   if(flag_op inside {8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a}) return;
   low_q=lock_first; high_q=lock_limit;
-  foreach(low_q[i]) if(low_q[i]>=high_q[i] || high_q[i]>geometry.capacity) return;
+  foreach(low_q[i]) if(low_q[i]>=high_q[i] || high_q[i]>device_map.capacity) return;
   if(guard_mask) begin
-    if((guard_code & ~guard_mask) || first>limit || limit>geometry.capacity ||
+    if((guard_code & ~guard_mask) || first>limit || limit>device_map.capacity ||
        guard_op inside {0,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a,flag_op} ||
        (banked && guard_op inside {select_op,read_bank_op})) return;
     if(complement) begin
       if(first) begin low_q.push_back(0); high_q.push_back(first); end
-      if(limit<geometry.capacity) begin low_q.push_back(limit); high_q.push_back(geometry.capacity); end
+      if(limit<device_map.capacity) begin low_q.push_back(limit); high_q.push_back(device_map.capacity); end
     end else if(first<limit) begin low_q.push_back(first); high_q.push_back(limit); end
   end else if(guard_code || first || limit || complement) return;
-  foreach(geometry.sizes[op]) begin
+  foreach(device_map.sizes[op]) begin
     if((guard_mask && op==guard_op) || (flag_op && op==flag_op) ||
        (banked && op inside {select_op,read_bank_op})) return;
   end

@@ -31,3 +31,7 @@ The example routes two scripted selections to separate devices. Configure layout
 
 
 Runtime qualification remains NOT_RUN.
+
+## Per-device NOR geometry
+
+See [Keep SPI NOR discovery and erase geometry separate per chip select](device_geometry.md). Runtime qualification remains NOT_RUN.

@@ -167,6 +167,12 @@ interface spi_if(input logic clk, rst_n);
   logic cs_n;
   int unsigned selected_device=0;
   int unsigned device_count=1;
+
+  function automatic bit select_device(input int unsigned index);
+    if(cs_n!==1 || $isunknown({index,device_count}) || index>=device_count) return 0;
+    selected_device=index;
+    return 1;
+  endfunction
   logic sclk;
   logic [7:0] dq_out;
   logic [7:0] dq_oe;
