@@ -643,7 +643,12 @@ task automatic word_stream(input bit [1:0] mode,
      lanes.size()!=count || directions.size()!=count ||
      ddrs.size()!=count || lsbs.size()!=count || gaps.size()!=count) return;
   foreach(widths[i]) begin
-    if(!(lanes[i] inside {1,2,4,8}) || !widths[i] || widths[i]>32'h7fffffff ||
+    if($isunknown({lanes[i],widths[i],directions[i],gaps[i]})) return;
+    if(!widths[i]) begin
+      if(i+1!=count || lanes[i]!=1 || directions[i]!=0 || !gaps[i]) return;
+      continue;
+    end
+    if(!(lanes[i] inside {1,2,4,8}) || widths[i]>32'h7fffffff ||
        directions[i]>3 || (directions[i]>=2 && lanes[i]!=1)) return;
     if(widths[i]%lanes[i]) return;
     if(directions[i] inside {0,2}) sends+=(widths[i]+31)/32;

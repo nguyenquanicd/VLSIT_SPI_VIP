@@ -29,7 +29,13 @@ function automatic bit valid_words(input word_t plan[$],input bit require_reply)
   bytes_needed=0;
   if(!plan.size()) return 0;
   foreach(plan[i]) begin
-    if(!(plan[i].lanes inside {1,2,4,8}) || !plan[i].width ||
+    if($isunknown({plan[i].lanes,plan[i].width,plan[i].direction,plan[i].gap})) return 0;
+    if(!plan[i].width) begin
+      if(i+1!=plan.size() || plan[i].lanes!=1 || plan[i].direction!=0 ||
+         !plan[i].gap || plan[i].reply.size()) return 0;
+      continue;
+    end
+    if(!(plan[i].lanes inside {1,2,4,8}) ||
        plan[i].width>32'h7fffffff || plan[i].direction>3 ||
        (plan[i].direction>=2 && plan[i].lanes!=1)) return 0;
     if(plan[i].width%plan[i].lanes) return 0;
@@ -45,13 +51,20 @@ function automatic bit append_phase_words(input phase_t phases[$],
   word_t staged_plan[$];
   logic [31:0] staged_tx[$];
   longint unsigned gap;
-  int first;
+  bit added;
+  word_t tail;
+  if(plan.size() && !valid_words(plan,0)) return 0;
   staged_plan=plan; staged_tx=tx;
-  gap=0; first=plan.size();
+  gap=0; added=0;
+  if(staged_plan.size() && !staged_plan[$].width) begin
+    tail=staged_plan.pop_back();
+    gap=tail.gap;
+  end
   foreach(phases[i]) begin
     if($isunknown({phases[i].lanes,phases[i].dummy_edges}) ||
        !(phases[i].lanes inside {1,2,4,8})) return 0;
     gap+=phases[i].dummy_edges;
+    added|=phases[i].dummy_edges!=0 || phases[i].bytes.size()!=0;
     if(gap>32'hffffffff) return 0;
     for(int j=0;j<phases[i].bytes.size();j++) begin
       word_t entry;
@@ -67,7 +80,11 @@ function automatic bit append_phase_words(input phase_t phases[$],
       staged_plan.push_back(entry);
     end
   end
-  if(gap || staged_plan.size()==first || !valid_words(staged_plan,0)) return 0;
+  if(gap) begin
+    tail='{1,0,0,int'(gap),0,0,{}};
+    staged_plan.push_back(tail);
+  end
+  if(!added || !valid_words(staged_plan,0)) return 0;
   plan=staged_plan; tx=staged_tx;
   return 1;
 endfunction

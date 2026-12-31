@@ -73,3 +73,7 @@ See [Schedule setup and hold timing per SPI chip selection](cs_timing.md). Runti
 ## Mixed byte and word phases
 
 See [Combine SPI byte phases and arbitrary words under a single selection](mixed_words.md). Runtime qualification remains NOT_RUN.
+
+## Trailing word-stream dummy edges
+
+See [Emit released trailing SPI clock edges before chip deselection](trailing_dummy.md). Runtime qualification remains NOT_RUN.

@@ -32,3 +32,7 @@ The example assumes two routed targets and preconfigured target and monitor layo
 
 
 Runtime qualification remains NOT_RUN.
+
+## Trailing word-stream dummy edges
+
+See [Emit released trailing SPI clock edges before chip deselection](trailing_dummy.md). Runtime qualification remains NOT_RUN.

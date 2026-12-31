@@ -224,7 +224,9 @@ class spi_monitor extends uvm_monitor;
     dir=layout.words[phase_index].direction;
     if(dummy) begin
       if(p.dq_oe!==0) begin frame.malformed=1; frame.reason="driven gap"; end
-      dummy--; return;
+      dummy--;
+      if(!dummy && !size_bits) phase_index++;
+      return;
     end
     if(!layout.words[phase_index].ddr) begin
       if(skip_launch) begin skip_launch=0; return; end

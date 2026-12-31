@@ -4,7 +4,7 @@ Use `spi_service_types::append_phase_words` to append byte phases to a word layo
 
 Append custom-width words between converted byte phases and send the composite layout through one `word_stream` operation. `spi_word_stream_seq.command.set_words` copies geometry and transmit data into the existing command fields after validating both. For a routed selection train, place the completed queues directly into a transfer's `words` and `tx` fields.
 
-Provide the same geometry to the passive monitor and responder. The controller holds CS for the entire composite layout. Controller captures are packed in the ordinary word offsets, including one output chunk for each converted read byte. A failed append leaves the queues intact. This composer places dummy edges before data words, so an isolated trailing dummy-only phase is rejected.
+Provide the same geometry to the passive monitor and responder. The controller holds CS for the entire composite layout. Controller captures are packed in the ordinary word offsets, including one output chunk for each converted read byte. A failed append leaves the queues intact. The composer also represents trailing dummy edges as a zero-width terminal entry.
 
 The example sends a one-lane command, a 20-bit quad DDR address and two quad DDR data bytes in one selection.
 
@@ -38,3 +38,7 @@ The example sends a one-lane command, a 20-bit quad DDR address and two quad DDR
 
 
 Runtime qualification remains NOT_RUN.
+
+## Trailing word-stream dummy edges
+
+See [Emit released trailing SPI clock edges before chip deselection](trailing_dummy.md). Runtime qualification remains NOT_RUN.

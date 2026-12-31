@@ -60,3 +60,7 @@ See [Queue SPI clock modes and mixed word and byte selections](selection_train.m
 ## Multiple chip selects
 
 See [Route mixed SPI selections to individual devices and tag captured frames](multi_select.md). Runtime qualification remains NOT_RUN.
+
+## Trailing word-stream dummy edges
+
+See [Emit released trailing SPI clock edges before chip deselection](trailing_dummy.md). Runtime qualification remains NOT_RUN.
