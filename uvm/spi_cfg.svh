@@ -32,6 +32,32 @@ class spi_cfg extends uvm_object;
       entry.lsb=plan[i].lsb; phases.push_back(entry);
     end
   endfunction
+  typedef struct {
+    bit [1:0] clock_mode;
+    monitor_phase_t phases[$];
+    spi_service_types::word_t words[$];
+  } layout_t;
+  layout_t layouts[$];
+  bit flush_layouts_on_reset;
+  function bit queue_phases(input bit [1:0] clock_mode,input spi_service_types::phase_t plan[$]);
+    layout_t layout;
+    if(!plan.size()) return 0;
+    layout.clock_mode=clock_mode;
+    foreach(plan[i]) begin
+      monitor_phase_t entry;
+      if(!(plan[i].lanes inside {1,2,4,8})) return 0;
+      entry='{plan[i].lanes,plan[i].bytes.size(),plan[i].dummy_edges,plan[i].ddr,plan[i].lsb};
+      layout.phases.push_back(entry);
+    end
+    layouts.push_back(layout); return 1;
+  endfunction
+  function bit queue_words(input bit [1:0] clock_mode,input spi_service_types::word_t plan[$]);
+    layout_t layout;
+    if(!spi_service_types::valid_words(plan,0)) return 0;
+    layout.clock_mode=clock_mode; layout.words=plan;
+    foreach(layout.words[i]) layout.words[i].reply.delete();
+    layouts.push_back(layout); return 1;
+  endfunction
   virtual function void validate();
     if(vif==null || !max_cycles || !(mode inside {UVM_ACTIVE,UVM_PASSIVE})
        || !(monitor_lanes inside {1,2,4,8}))

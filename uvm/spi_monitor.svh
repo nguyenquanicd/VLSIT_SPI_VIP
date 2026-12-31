@@ -2,7 +2,8 @@
 // New object per observation. No dependency on the driver or sequence item.
 class spi_transfer extends uvm_sequence_item;
   time started,finished;
-  bit aborted_by_reset,malformed;
+  bit aborted_by_reset,malformed,queued_layout;
+  bit [1:0] clock_mode;
   longint unsigned start_cycle;
   logic [31:0] words[$];
   logic [7:0] returned[$];
@@ -24,6 +25,7 @@ class spi_transfer extends uvm_sequence_item;
     aborted_by_reset=source.aborted_by_reset;
     malformed=source.malformed;
     start_cycle=source.start_cycle;
+    queued_layout=source.queued_layout; clock_mode=source.clock_mode;
     words=source.words;
     returned=source.returned;
     enables=source.enables;
@@ -35,6 +37,7 @@ class spi_transfer extends uvm_sequence_item;
   virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
     spi_transfer other;
     if(!$cast(other,rhs) || other==null) return 0;
+    if(clock_mode!=other.clock_mode || queued_layout!=other.queued_layout) return 0;
     if(words!==other.words) return 0;
     if(returned!==other.returned) return 0;
     if(enables!==other.enables) return 0;
@@ -86,7 +89,7 @@ class spi_monitor extends uvm_monitor;
   typedef spi_transfer transfer_t;
   uvm_analysis_port #(transfer_t) transfers,internal_ap;
   uvm_analysis_port #(int unsigned) outstanding_ap;
-  bit in_reset=1;
+  bit in_reset=1,await_deselect;
   int unsigned outstanding;
   longint unsigned cycle_count;
   protected transfer_t active_items[$];
@@ -140,13 +143,17 @@ class spi_monitor extends uvm_monitor;
       @(cfg.vif.mon);
       cycle_count++;
       if(cfg.vif.mon.rst_n!==1) begin
-        if(!in_reset) terminate_partial(1);
+        if(!in_reset) begin
+          terminate_partial(1);
+          if(cfg.flush_layouts_on_reset) cfg.layouts.delete();
+        end
+        await_deselect=cfg.vif.mon.cs_n!==1;
         in_reset=1; continue;
       end
       in_reset=0;
       if(cfg.decode_limit && active_items.size() &&
          cycle_count-active_items[0].start_cycle>=cfg.decode_limit)
-        terminate_partial(0,"timeout");
+        begin terminate_partial(0,"timeout"); await_deselect=1; end
       pkt=spi_sample::type_id::create("pkt");
       pkt.stamp=$time;
       pkt.cs_n=cfg.vif.mon.cs_n;
@@ -159,6 +166,7 @@ class spi_monitor extends uvm_monitor;
     end
   endtask
 
+  spi_cfg::layout_t layout;
   transfer_t frame;
   logic last_sclk;
   int phase_index,byte_index,position;
@@ -193,30 +201,30 @@ class spi_monitor extends uvm_monitor;
 
   bit skip_trailing,skip_launch;
   function void advance_phase();
-    while(phase_index<cfg.phases.size() && !dummy && !cfg.phases[phase_index].bytes) begin
+    while(phase_index<layout.phases.size() && !dummy && !layout.phases[phase_index].bytes) begin
       phase_index++;
-      if(phase_index<cfg.phases.size()) dummy=cfg.phases[phase_index].dummy_edges;
+      if(phase_index<layout.phases.size()) dummy=layout.phases[phase_index].dummy_edges;
     end
-    skip_launch=cfg.monitor_mode[0];
+    skip_launch=layout.clock_mode[0];
   endfunction
   // Store each logical word low byte first, independently of serial order.
   function void decode_word_edge(spi_sample p);
     int unsigned n,idx,size_bits,dir;
     logic [7:0] expected_oe;
-    if(phase_index>=cfg.word_plan.size()) begin
+    if(phase_index>=layout.words.size()) begin
       frame.malformed=1; frame.reason="extra word data"; return;
     end
-    n=cfg.word_plan[phase_index].lanes;
-    size_bits=cfg.word_plan[phase_index].width;
-    dir=cfg.word_plan[phase_index].direction;
+    n=layout.words[phase_index].lanes;
+    size_bits=layout.words[phase_index].width;
+    dir=layout.words[phase_index].direction;
     if(dummy) begin
       if(p.dq_oe!==0) begin frame.malformed=1; frame.reason="driven gap"; end
       dummy--; return;
     end
-    if(!cfg.word_plan[phase_index].ddr) begin
+    if(!layout.words[phase_index].ddr) begin
       if(skip_launch) begin skip_launch=0; return; end
-      skip_launch=cfg.monitor_mode[0];
-      skip_trailing=!cfg.monitor_mode[0];
+      skip_launch=layout.clock_mode[0];
+      skip_trailing=!layout.clock_mode[0];
     end
     expected_oe=(dir inside {0,2})?((1<<n)-1):0;
     if(p.dq_oe!==expected_oe) begin frame.malformed=1; frame.reason="word direction"; end
@@ -226,7 +234,7 @@ class spi_monitor extends uvm_monitor;
         frame.words.push_back(0); frame.returned.push_back(0); frame.enables.push_back(0);
       end
     end
-    idx=cfg.word_plan[phase_index].lsb?position:size_bits-n-position;
+    idx=layout.words[phase_index].lsb?position:size_bits-n-position;
     for(int k=0;k<n;k++) begin
       int unsigned b,pos;
       b=byte_index+(idx+k)/8; pos=(idx+k)%8;
@@ -236,8 +244,8 @@ class spi_monitor extends uvm_monitor;
     end
     frame.valid_bits+=n; position+=n;
     if(position==size_bits) begin
-      position=0; phase_index++; skip_launch=cfg.monitor_mode[0];
-      if(phase_index<cfg.word_plan.size()) dummy=cfg.word_plan[phase_index].gap;
+      position=0; phase_index++; skip_launch=layout.clock_mode[0];
+      if(phase_index<layout.words.size()) dummy=layout.words[phase_index].gap;
     end
   endfunction
 
@@ -246,10 +254,14 @@ class spi_monitor extends uvm_monitor;
     bit transition,leading,ddr,lsb;
     int width,index;
     transition=last_sclk!==p.sclk; last_sclk=p.sclk;
+    if(await_deselect) begin
+      if(p.cs_n===1) await_deselect=0;
+      return;
+    end
     if(p.cs_n!==0) begin
       if(frame!=null) begin
         frame.malformed|=(!cfg.allow_partial_byte && position!=0) ||
-          (phase_index<cfg.phases.size()) || (phase_index<cfg.word_plan.size()) || skip_trailing || p.cs_n!==1;
+          (phase_index<layout.phases.size()) || (phase_index<layout.words.size()) || skip_trailing || p.cs_n!==1;
         if(auto_nor) finish_nor();
         publish(frame); frame=null;
       end
@@ -257,38 +269,48 @@ class spi_monitor extends uvm_monitor;
     end
     if(frame==null) begin
       frame=begin_transfer("cs");
-      auto_nor=cfg.monitor_nor && !cfg.phases.size() && !cfg.word_plan.size();
+      frame.queued_layout=cfg.layouts.size()!=0;
+      if(frame.queued_layout) layout=cfg.layouts.pop_front();
+      else begin
+        layout.phases=cfg.phases; layout.words=cfg.word_plan;
+        layout.clock_mode=cfg.monitor_mode;
+      end
+      frame.clock_mode=layout.clock_mode;
+      if(frame.queued_layout && p.sclk!==layout.clock_mode[1]) begin
+        frame.malformed=1; frame.reason="CS asserted with wrong SCLK polarity";
+      end
+      auto_nor=cfg.monitor_nor && !layout.phases.size() && !layout.words.size();
       address_count=cfg.monitor_four_byte?4:3;
       phase_index=0; byte_index=0; position=0;
-      dummy=cfg.phases.size()?cfg.phases[0].dummy_edges:0;
-      if(cfg.word_plan.size()) dummy=cfg.word_plan[0].gap;
+      dummy=layout.phases.size()?layout.phases[0].dummy_edges:0;
+      if(layout.words.size()) dummy=layout.words[0].gap;
       skip_trailing=0; advance_phase();
       return;
     end
     if($isunknown(p.sclk)) begin frame.malformed=1; return; end
     if(!transition) return;
     if(skip_trailing) begin skip_trailing=0; return; end
-    if(cfg.word_plan.size()) begin decode_word_edge(p); return; end
+    if(layout.words.size()) begin decode_word_edge(p); return; end
     if(dummy>0) begin dummy--; if(!dummy) advance_phase(); return; end
-    leading=p.sclk!==cfg.monitor_mode[1];
+    leading=p.sclk!==layout.clock_mode[1];
     width=cfg.monitor_lanes; ddr=cfg.monitor_ddr; lsb=cfg.monitor_lsb;
     if(auto_nor) begin
       width=1; ddr=0; lsb=0;
       if(byte_index>address_count && frame.words[0][7:0] inside {8'h32,8'h6b}) width=4;
     end
-    if(phase_index<cfg.phases.size()) begin
-      width=cfg.phases[phase_index].lanes; ddr=cfg.phases[phase_index].ddr;
-      lsb=cfg.phases[phase_index].lsb;
+    if(phase_index<layout.phases.size()) begin
+      width=layout.phases[phase_index].lanes; ddr=layout.phases[phase_index].ddr;
+      lsb=layout.phases[phase_index].lsb;
     end
     if(!(width inside {1,2,4,8})) begin terminate_partial(0); return; end
-    if(!ddr && !cfg.phases.size() && leading==cfg.monitor_mode[0]) return;
-    if(cfg.phases.size() && phase_index>=cfg.phases.size()) begin
+    if(!ddr && !layout.phases.size() && leading==layout.clock_mode[0]) return;
+    if(layout.phases.size() && phase_index>=layout.phases.size()) begin
       frame.malformed=1; frame.reason="extra phase data";
     end
-    if(!ddr && cfg.phases.size()) begin
+    if(!ddr && layout.phases.size()) begin
       if(skip_launch) begin skip_launch=0; return; end
-      skip_launch=cfg.monitor_mode[0];
-      skip_trailing=!cfg.monitor_mode[0];
+      skip_launch=layout.clock_mode[0];
+      skip_trailing=!layout.clock_mode[0];
     end
     index=lsb?position:8-position-width;
     if(!position) begin
@@ -304,12 +326,12 @@ class spi_monitor extends uvm_monitor;
       position=0; byte_index++;
       if(auto_nor && byte_index==1+address_count &&
           frame.words[0][7:0] inside {8'h0b,8'h6b}) begin
-        skip_trailing=!cfg.monitor_mode[0];
+        skip_trailing=!layout.clock_mode[0];
         dummy=16;
       end
-      if(phase_index<cfg.phases.size() && byte_index==cfg.phases[phase_index].bytes) begin
+      if(phase_index<layout.phases.size() && byte_index==layout.phases[phase_index].bytes) begin
         byte_index=0; phase_index++;
-        dummy=phase_index<cfg.phases.size()?cfg.phases[phase_index].dummy_edges:0;
+        dummy=phase_index<layout.phases.size()?layout.phases[phase_index].dummy_edges:0;
         advance_phase();
       end
     end

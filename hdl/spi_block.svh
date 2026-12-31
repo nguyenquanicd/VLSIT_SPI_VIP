@@ -658,3 +658,48 @@ task automatic word_stream(input bit [1:0] mode,
   end
   tick(); cs_n=1; dq_oe=0; tick(); sclk=mode[1];
 endtask
+
+task automatic selection_train(inout spi_service_types::transfer_t train[$],
+    output int unsigned codes[$],output int unsigned completed,status);
+  status=1; completed=0; codes.delete();
+  if(!train.size()) return;
+  foreach(train[i]) begin
+    longint unsigned count;
+    if(train[i].words.size()) begin
+      if(train[i].phases.size() || !spi_service_types::valid_words(train[i].words,0)) return;
+      count=0;
+      foreach(train[i].words[j]) if(train[i].words[j].direction inside {0,2})
+        count+=(train[i].words[j].width+31)/32;
+      if(count!=train[i].tx.size()) return;
+    end else begin
+      if(!train[i].phases.size() || train[i].tx.size()) return;
+      foreach(train[i].phases[j]) if(!(train[i].phases[j].lanes inside {1,2,4,8})) return;
+    end
+  end
+  status=0;
+  foreach(train[i]) begin
+    int rc;
+    train[i].rx.delete(); train[i].flags.delete(); train[i].offsets.delete();
+    dq_oe=0; sclk=train[i].clock_mode[1];
+    repeat(train[i].idle_ticks) tick();
+    if(train[i].words.size()) begin
+      int unsigned lanes[$],widths[$],directions[$],gaps[$];
+      bit ddrs[$],lsbs[$];
+      foreach(train[i].words[j]) begin
+        lanes.push_back(train[i].words[j].lanes);
+        widths.push_back(train[i].words[j].width);
+        directions.push_back(train[i].words[j].direction);
+        gaps.push_back(train[i].words[j].gap);
+        ddrs.push_back(train[i].words[j].ddr);
+        lsbs.push_back(train[i].words[j].lsb);
+      end
+      word_stream(train[i].clock_mode,lanes,widths,directions,ddrs,lsbs,gaps,
+                  train[i].tx,train[i].rx,train[i].offsets,train[i].flags,rc);
+    end else begin
+      transaction(train[i].clock_mode,train[i].phases,rc);
+      tick();
+    end
+    completed++; codes.push_back(rc);
+    if(rc && !status) status=rc;
+  end
+endtask

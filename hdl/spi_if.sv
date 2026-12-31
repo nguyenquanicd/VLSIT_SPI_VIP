@@ -14,6 +14,16 @@ typedef struct {
   logic [31:0] reply[$];
 } word_t;
 
+typedef struct {
+  bit [1:0] clock_mode;
+  int unsigned idle_ticks;
+  phase_t phases[$];
+  word_t words[$];
+  logic [31:0] tx[$],rx[$];
+  int unsigned offsets[$];
+  bit [1:0] flags[$];
+} transfer_t;
+
 function automatic bit valid_words(input word_t plan[$],input bit require_reply);
   longint unsigned bytes_needed;
   bytes_needed=0;

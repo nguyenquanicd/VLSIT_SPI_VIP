@@ -55,3 +55,7 @@ The example exchanges nine bits, sends seventeen LSB-first bits and reads 36 qua
 ~~~
 
 Runtime qualification remains NOT_RUN.
+
+## Selection trains
+
+See [Queue SPI clock modes and mixed word and byte selections](selection_train.md). Runtime qualification remains NOT_RUN.

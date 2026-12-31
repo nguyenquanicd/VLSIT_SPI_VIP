@@ -21,11 +21,11 @@ class spi_responder extends uvm_component;
   function void post_key(input bit [63:0] k,input spi_responder_pkg::packet response);
     vif.post_key(k,response);
   endfunction
-  task post_words(input spi_service_types::word_t plan[$]);
-    vif.post_words(plan);
+  task post_words(input spi_service_types::word_t plan[$],input int clock_mode=-1);
+    vif.post_words(plan,clock_mode);
   endtask
-  task post_phases(input spi_service_types::phase_t plan[$]);
-    vif.post_phases(plan);
+  task post_phases(input spi_service_types::phase_t plan[$],input int clock_mode=-1);
+    vif.post_phases(plan,clock_mode);
   endtask
   task run_phase(uvm_phase phase);
     spi_responder_pkg::packet p;

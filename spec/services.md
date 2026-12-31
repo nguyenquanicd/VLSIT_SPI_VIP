@@ -67,3 +67,7 @@ See [timed sleep, release and signature reads](power.md) for the optional respon
 ## Variable-length SPI words
 
 See [word_stream](word_stream.md) for mixed widths, rates and directions within one CS interval. Qualification remains NOT_RUN.
+
+## Selection trains
+
+See [Queue SPI clock modes and mixed word and byte selections](selection_train.md). Runtime qualification remains NOT_RUN.

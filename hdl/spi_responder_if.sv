@@ -491,20 +491,22 @@ interface spi_responder_if  (
   typedef spi_service_types::phase_t phase_t;
   typedef phase_t plan_t[$];
   typedef spi_service_types::word_t word_plan_t[$];
-  typedef struct {plan_t phases; word_plan_t words;} selection_t;
+  typedef struct {plan_t phases; word_plan_t words; int clock_mode;} selection_t;
   mailbox #(selection_t) plans=new();
 
-  task automatic post_words(input word_plan_t plan);
+  task automatic post_words(input word_plan_t plan,input int clock_mode=-1);
     selection_t selection;
     if(!spi_service_types::valid_words(plan,1)) $fatal(1,"Invalid SPI word plan");
+    if(clock_mode < -1 || clock_mode>3) $fatal(1,"Invalid SPI clock mode");
+    selection.clock_mode=clock_mode;
     selection.words=plan;
     plans.put(selection);
   endtask
 
-  task automatic respond_words(input word_plan_t plan);
+  task automatic respond_words(input word_plan_t plan,input bit [1:0] selected_mode);
     packet q;
     bit complete;
-    q=new(); q.meta=mode; complete=0; dq_oe=0;
+    q=new(); q.meta=selected_mode; complete=0; dq_oe=0;
     fork
       begin
         foreach(plan[i]) begin
@@ -521,7 +523,7 @@ interface spi_responder_if  (
           for(int unsigned j=0;j<bits_n;j+=n) begin
             int unsigned idx;
             idx=plan[i].lsb?j:bits_n-n-j;
-            if(!plan[i].ddr && mode[0]) @(sclk);
+            if(!plan[i].ddr && selected_mode[0]) @(sclk);
             if(transmit) begin
               dq_out=(plan[i].reply[idx/32]>>(idx%32))<<pin_base;
               dq_oe=((1<<n)-1)<<pin_base;
@@ -530,7 +532,7 @@ interface spi_responder_if  (
             if(receive) for(int k=0;k<n;k++)
               received[(idx+k)/32][(idx+k)%32]=dq_in[k];
             @(posedge clk);
-            if(!plan[i].ddr && !mode[0]) @(sclk);
+            if(!plan[i].ddr && !selected_mode[0]) @(sclk);
           end
           foreach(received[k]) begin
             logic [31:0] valid_mask,value;
@@ -553,19 +555,21 @@ interface spi_responder_if  (
     idle(); notify_request(q);
   endtask
 
-  task automatic post_phases(input plan_t plan);
+  task automatic post_phases(input plan_t plan,input int clock_mode=-1);
     selection_t selection;
     if(!plan.size()) $fatal(1,"Empty SPI plan");
     foreach(plan[i]) if(!(plan[i].lanes inside {1,2,4,8}))
       $fatal(1,"Invalid SPI lane count");
+    if(clock_mode < -1 || clock_mode>3) $fatal(1,"Invalid SPI clock mode");
+    selection.clock_mode=clock_mode;
     selection.phases=plan;
     plans.put(selection);
   endtask
 
-  task automatic respond_phases(input plan_t plan);
+  task automatic respond_phases(input plan_t plan,input bit [1:0] selected_mode);
     packet q;
     bit complete;
-    q=new(); q.meta=mode; complete=0; dq_oe=0;
+    q=new(); q.meta=selected_mode; complete=0; dq_oe=0;
     fork
       begin
         foreach(plan[i]) begin
@@ -579,7 +583,7 @@ interface spi_responder_if  (
             for(int k=0;k<8;k+=width) begin
               int offset;
               offset=plan[i].lsb?k:8-width-k;
-              if(!plan[i].ddr && mode[0]) @(sclk);
+              if(!plan[i].ddr && selected_mode[0]) @(sclk);
               if(plan[i].read_en) begin
                 dq_oe=width==1?2:(1<<width)-1;
                 dq_out=(plan[i].bytes[j]>>offset)<<(width==1?1:0);
@@ -590,7 +594,7 @@ interface spi_responder_if  (
                   dq_out[width==1?1:bit_no]:dq_in[bit_no];
               end
               @(posedge clk);
-              if(!plan[i].ddr && !mode[0]) @(sclk);
+              if(!plan[i].ddr && !selected_mode[0]) @(sclk);
             end
             q.data.push_back(octet);
             q.mask.push_back(plan[i].read_en?'hff:0);
@@ -618,8 +622,8 @@ interface spi_responder_if  (
     end
     if(!(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
        plans.try_get(selection)) begin
-      if(selection.words.size()) respond_words(selection.words);
-      else respond_phases(selection.phases);
+      if(selection.words.size()) respond_words(selection.words,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
+      else respond_phases(selection.phases,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
       return;
     end
     q=new(); if(flash_enabled) r=new(); else next_reply(r);
