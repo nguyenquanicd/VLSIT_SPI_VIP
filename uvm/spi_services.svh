@@ -879,6 +879,25 @@ class spi_word_stream_cmd extends spi_service_item;
   int unsigned p_offsets[$]; // output
   bit [1:0] p_flags[$]; // output
   int unsigned p_status; // output
+  function bit set_words(input spi_service_types::word_t plan[$],input logic [31:0] tx[$]);
+    longint unsigned chunks;
+    if(!spi_service_types::valid_words(plan,0)) return 0;
+    chunks=0;
+    foreach(plan[i]) if(plan[i].direction inside {0,2}) chunks+=(plan[i].width+31)/32;
+    if(chunks!=tx.size()) return 0;
+    p_lanes.delete(); p_widths.delete(); p_directions.delete();
+    p_ddrs.delete(); p_lsbs.delete(); p_gaps.delete();
+    foreach(plan[i]) begin
+      p_lanes.push_back(plan[i].lanes);
+      p_widths.push_back(plan[i].width);
+      p_directions.push_back(plan[i].direction);
+      p_ddrs.push_back(plan[i].ddr);
+      p_lsbs.push_back(plan[i].lsb);
+      p_gaps.push_back(plan[i].gap);
+    end
+    p_tx=tx;
+    return 1;
+  endfunction
   function new(string name="spi_word_stream_cmd");
     super.new(name);
   endfunction

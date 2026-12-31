@@ -39,6 +39,39 @@ function automatic bit valid_words(input word_t plan[$],input bit require_reply)
   end
   return bytes_needed<=32'h7fffffff;
 endfunction
+// Adapt byte-oriented segments to the per-word schedule for one selection.
+function automatic bit append_phase_words(input phase_t phases[$],
+    inout word_t plan[$],inout logic [31:0] tx[$]);
+  word_t staged_plan[$];
+  logic [31:0] staged_tx[$];
+  longint unsigned gap;
+  int first;
+  staged_plan=plan; staged_tx=tx;
+  gap=0; first=plan.size();
+  foreach(phases[i]) begin
+    if($isunknown({phases[i].lanes,phases[i].dummy_edges}) ||
+       !(phases[i].lanes inside {1,2,4,8})) return 0;
+    gap+=phases[i].dummy_edges;
+    if(gap>32'hffffffff) return 0;
+    for(int j=0;j<phases[i].bytes.size();j++) begin
+      word_t entry;
+      entry.lanes=phases[i].lanes;
+      entry.width=8;
+      entry.direction=phases[i].read_en?1:0;
+      entry.ddr=phases[i].ddr;
+      entry.lsb=phases[i].lsb;
+      entry.gap=int'(gap);
+      gap=0;
+      if(phases[i].read_en) entry.reply.push_back({24'h0,phases[i].bytes[j]});
+      else staged_tx.push_back({24'h0,phases[i].bytes[j]});
+      staged_plan.push_back(entry);
+    end
+  end
+  if(gap || staged_plan.size()==first || !valid_words(staged_plan,0)) return 0;
+  plan=staged_plan; tx=staged_tx;
+  return 1;
+endfunction
+
 // Parsed geometry belongs to one endpoint. Construct a fresh candidate
 // and publish it only after both parameter tables have been validated.
 class nor_geometry;

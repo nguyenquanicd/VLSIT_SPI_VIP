@@ -122,3 +122,7 @@ See [Keep SPI NOR discovery and erase geometry separate per chip select](spec/de
 ## Per-selection timing
 
 See [Schedule setup and hold timing per SPI chip selection](spec/cs_timing.md). Runtime qualification remains NOT_RUN.
+
+## Mixed byte and word phases
+
+See [Combine SPI byte phases and arbitrary words under a single selection](spec/mixed_words.md). Runtime qualification remains NOT_RUN.

@@ -99,3 +99,7 @@ See [timed sleep, release and signature reads](power.md) for the optional respon
 ## SPI word plans
 
 Use [post_words and set_words](word_stream.md#responder-and-passive-monitor) for non-byte-aligned words, serial duplex and shared DQ0 reads. Byte and word plans share a FIFO. Use the posting tasks to access the updated mailbox. Runtime qualification remains NOT_RUN.
+
+## Mixed byte and word phases
+
+See [Combine SPI byte phases and arbitrary words under a single selection](mixed_words.md). Runtime qualification remains NOT_RUN.
