@@ -118,3 +118,7 @@ See [Route mixed SPI selections to individual devices and tag captured frames](s
 ## Per-device NOR geometry
 
 See [Keep SPI NOR discovery and erase geometry separate per chip select](spec/device_geometry.md). Runtime qualification remains NOT_RUN.
+
+## Per-selection timing
+
+See [Schedule setup and hold timing per SPI chip selection](spec/cs_timing.md). Runtime qualification remains NOT_RUN.

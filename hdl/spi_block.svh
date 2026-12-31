@@ -62,12 +62,14 @@ endtask
 
 // Independent mode, bit order, lane count and edge rate for each phase.
 typedef spi_service_types::phase_t phase_t;
-task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output int status);
+task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output int status,
+    input int unsigned setup_extra=0,hold_extra=0);
   int lane_count,index;
   status=1;
-  if(!phases.size()) return;
+  if(!phases.size() || $isunknown({setup_extra,hold_extra})) return;
   foreach(phases[i]) if(!(phases[i].lanes inside {1,2,4,8})) return;
   sclk=mode[1]; dq_oe=0; tick(); cs_n=0;
+  repeat(setup_extra) tick();
   foreach(phases[i]) begin
     lane_count=phases[i].lanes;
     dq_oe=0;
@@ -89,6 +91,7 @@ task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output in
       end
     end
   end
+  repeat(hold_extra) tick();
   tick(); cs_n=1; dq_oe=0; sclk=mode[1]; status=0;
 endtask
 
@@ -630,12 +633,14 @@ task automatic word_stream(input bit [1:0] mode,
     input int unsigned lanes[$],widths[$],directions[$],input bit ddrs[$],lsbs[$],
     input int unsigned gaps[$],input logic [31:0] tx[$],
     output logic [31:0] rx[$],output int unsigned offsets[$],
-    output bit [1:0] flags[$],output int unsigned status);
+    output bit [1:0] flags[$],output int unsigned status,
+    input int unsigned setup_extra=0,hold_extra=0);
   longint unsigned sends,reads;
   int unsigned count,cursor;
   rx.delete(); offsets.delete(); flags.delete(); status=1;
   count=widths.size(); sends=0; reads=0;
-  if(!count || count>=32'h7fffffff || lanes.size()!=count || directions.size()!=count ||
+  if($isunknown({setup_extra,hold_extra}) || !count || count>=32'h7fffffff ||
+     lanes.size()!=count || directions.size()!=count ||
      ddrs.size()!=count || lsbs.size()!=count || gaps.size()!=count) return;
   foreach(widths[i]) begin
     if(!(lanes[i] inside {1,2,4,8}) || !widths[i] || widths[i]>32'h7fffffff ||
@@ -647,6 +652,7 @@ task automatic word_stream(input bit [1:0] mode,
   if(sends!=tx.size() || reads>32'h7fffffff) return;
   cursor=0; offsets.push_back(0); status=0;
   sclk=mode[1]; dq_oe=0; tick(); cs_n=0;
+  repeat(setup_extra) tick();
   foreach(widths[i]) begin
     int unsigned n,base,chunks;
     bit drive,sample;
@@ -680,15 +686,20 @@ task automatic word_stream(input bit [1:0] mode,
     offsets.push_back(rx.size()); flags.push_back(fault);
     if(fault) status=3;
   end
+  repeat(hold_extra) tick();
   tick(); cs_n=1; dq_oe=0; tick(); sclk=mode[1];
 endtask
 
 task automatic selection_train(inout spi_service_types::transfer_t train[$],
     output int unsigned codes[$],output int unsigned completed,status,
-    input int unsigned devices[$]={});
+    input int unsigned devices[$]={},setup_extra[$]={},hold_extra[$]={});
   int unsigned prior_device;
   status=1; completed=0; codes.delete();
   if(!train.size() || (devices.size() && devices.size()!=train.size())) return;
+  if((setup_extra.size() && setup_extra.size()!=train.size()) ||
+     (hold_extra.size() && hold_extra.size()!=train.size())) return;
+  foreach(setup_extra[i]) if($isunknown(setup_extra[i])) return;
+  foreach(hold_extra[i]) if($isunknown(hold_extra[i])) return;
   if(devices.size() && cs_n!==1) return;
   if(devices.size() && $isunknown(device_count)) return;
   foreach(devices[i]) if($isunknown(devices[i]) || devices[i]>=device_count) return;
@@ -709,6 +720,9 @@ task automatic selection_train(inout spi_service_types::transfer_t train[$],
   status=0;
   foreach(train[i]) begin
     int rc;
+    int unsigned setup_ticks,hold_ticks;
+    setup_ticks=setup_extra.size()?setup_extra[i]:0;
+    hold_ticks=hold_extra.size()?hold_extra[i]:0;
     train[i].rx.delete(); train[i].flags.delete(); train[i].offsets.delete();
     if(devices.size()) selected_device=devices[i];
     dq_oe=0; sclk=train[i].clock_mode[1];
@@ -725,9 +739,10 @@ task automatic selection_train(inout spi_service_types::transfer_t train[$],
         lsbs.push_back(train[i].words[j].lsb);
       end
       word_stream(train[i].clock_mode,lanes,widths,directions,ddrs,lsbs,gaps,
-                  train[i].tx,train[i].rx,train[i].offsets,train[i].flags,rc);
+                  train[i].tx,train[i].rx,train[i].offsets,train[i].flags,rc,
+                  setup_ticks,hold_ticks);
     end else begin
-      transaction(train[i].clock_mode,train[i].phases,rc);
+      transaction(train[i].clock_mode,train[i].phases,rc,setup_ticks,hold_ticks);
       tick();
     end
     completed++; codes.push_back(rc);
