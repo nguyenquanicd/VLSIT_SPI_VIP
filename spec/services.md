@@ -63,3 +63,7 @@ See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of
 ## NOR deep power-down
 
 See [timed sleep, release and signature reads](power.md) for the optional responder policy and nor_power controller service.
+
+## Variable-length SPI words
+
+See [word_stream](word_stream.md) for mixed widths, rates and directions within one CS interval. Qualification remains NOT_RUN.

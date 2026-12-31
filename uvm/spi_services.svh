@@ -863,3 +863,73 @@ class spi_nor_power_cmd extends spi_service_item;
   endtask
 endclass
 typedef spi_service_seq #(spi_nor_power_cmd) spi_nor_power_seq;
+
+
+class spi_word_stream_cmd extends spi_service_item;
+  `uvm_object_utils(spi_word_stream_cmd)
+  bit [1:0] p_mode; // input
+  int unsigned p_lanes[$]; // input
+  int unsigned p_widths[$]; // input
+  int unsigned p_directions[$]; // input
+  bit p_ddrs[$]; // input
+  bit p_lsbs[$]; // input
+  int unsigned p_gaps[$]; // input
+  logic [31:0] p_tx[$]; // input
+  logic [31:0] p_rx[$]; // output
+  int unsigned p_offsets[$]; // output
+  bit [1:0] p_flags[$]; // output
+  int unsigned p_status; // output
+  function new(string name="spi_word_stream_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_word_stream_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_lanes=src.p_lanes;
+    p_widths=src.p_widths;
+    p_directions=src.p_directions;
+    p_ddrs=src.p_ddrs;
+    p_lsbs=src.p_lsbs;
+    p_gaps=src.p_gaps;
+    p_tx=src.p_tx;
+    p_rx=src.p_rx;
+    p_offsets=src.p_offsets;
+    p_flags=src.p_flags;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_word_stream_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    if(p_mode!==other.p_mode) return 0;
+    if(p_lanes!==other.p_lanes) return 0;
+    if(p_widths!==other.p_widths) return 0;
+    if(p_directions!==other.p_directions) return 0;
+    if(p_ddrs!==other.p_ddrs) return 0;
+    if(p_lsbs!==other.p_lsbs) return 0;
+    if(p_gaps!==other.p_gaps) return 0;
+    if(p_tx!==other.p_tx) return 0;
+    if(p_rx!==other.p_rx) return 0;
+    if(p_offsets!==other.p_offsets) return 0;
+    if(p_flags!==other.p_flags) return 0;
+    if(p_status!==other.p_status) return 0;
+    return super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.word_stream(p_mode,
+      p_lanes,
+      p_widths,
+      p_directions,
+      p_ddrs,
+      p_lsbs,
+      p_gaps,
+      p_tx,
+      p_rx,
+      p_offsets,
+      p_flags,
+      p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_word_stream_cmd) spi_word_stream_seq;

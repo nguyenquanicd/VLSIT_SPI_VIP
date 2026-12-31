@@ -105,3 +105,7 @@ See the [property inventory](spec/pin_checks.md) for strict_pins configuration, 
 ## NOR deep power-down
 
 See [timed sleep, release and signature reads](spec/power.md) for the optional responder policy and nor_power controller service.
+
+## Variable-length SPI words
+
+See [word_stream](spec/word_stream.md) for mixed widths, rates and directions within one CS interval. Qualification remains NOT_RUN.

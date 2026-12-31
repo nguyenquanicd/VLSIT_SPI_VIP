@@ -34,3 +34,7 @@ endtask
 ~~~
 
 Static compilation only. Runtime qualification is deferred.
+
+## Variable-length SPI words
+
+See [word_stream](word_stream.md) for mixed widths, rates and directions within one CS interval. Qualification remains NOT_RUN.

@@ -600,3 +600,61 @@ task automatic nor_power(input bit [1:0] mode,action,
   end
   if(settle_ns) #(settle_ns*1ns);
 endtask
+
+// One CS interval, variable word lengths. Direction 2 uses separate MOSI/MISO.
+task automatic word_stream(input bit [1:0] mode,
+    input int unsigned lanes[$],widths[$],directions[$],input bit ddrs[$],lsbs[$],
+    input int unsigned gaps[$],input logic [31:0] tx[$],
+    output logic [31:0] rx[$],output int unsigned offsets[$],
+    output bit [1:0] flags[$],output int unsigned status);
+  longint unsigned sends,reads;
+  int unsigned count,cursor;
+  rx.delete(); offsets.delete(); flags.delete(); status=1;
+  count=widths.size(); sends=0; reads=0;
+  if(!count || count>=32'h7fffffff || lanes.size()!=count || directions.size()!=count ||
+     ddrs.size()!=count || lsbs.size()!=count || gaps.size()!=count) return;
+  foreach(widths[i]) begin
+    if(!(lanes[i] inside {1,2,4,8}) || !widths[i] || widths[i]>32'h7fffffff ||
+       directions[i]>3 || (directions[i]>=2 && lanes[i]!=1)) return;
+    if(widths[i]%lanes[i]) return;
+    if(directions[i] inside {0,2}) sends+=(widths[i]+31)/32;
+    if(directions[i]!=0) reads+=(widths[i]+31)/32;
+  end
+  if(sends!=tx.size() || reads>32'h7fffffff) return;
+  cursor=0; offsets.push_back(0); status=0;
+  sclk=mode[1]; dq_oe=0; tick(); cs_n=0;
+  foreach(widths[i]) begin
+    int unsigned n,base,chunks;
+    bit drive,sample;
+    bit [1:0] fault;
+    n=lanes[i]; base=rx.size(); chunks=(widths[i]+31)/32;
+    drive=directions[i] inside {0,2}; sample=directions[i]!=0;
+    if(sample) repeat(chunks) rx.push_back(0);
+    fault=0;
+    if(gaps[i] || !drive) dq_oe=0;
+    repeat(gaps[i]) begin tick(); sclk=!sclk; end
+    for(int unsigned j=0;j<widths[i];j+=n) begin
+      int unsigned idx;
+      idx=lsbs[i]?j:widths[i]-n-j;
+      if(!ddrs[i] && mode[0]) begin tick(); sclk=!sclk; end
+      if(drive) begin
+        dq_out=tx[cursor+idx/32]>>(idx%32);
+        dq_oe=(1<<n)-1;
+      end
+      tick();
+      if(sample) for(int l=0;l<n;l++) begin
+        logic v;
+        v=dq_in[(n==1 && directions[i]!=3)?1:l];
+        rx[base+(idx+l)/32][(idx+l)%32]=v;
+        if(v===1'bx) fault[0]=1;
+        if(v===1'bz) fault[1]=1;
+      end
+      sclk=!sclk; sample_edge();
+      if(!ddrs[i] && !mode[0]) begin tick(); sclk=!sclk; end
+    end
+    if(drive) cursor+=chunks;
+    offsets.push_back(rx.size()); flags.push_back(fault);
+    if(fault) status=3;
+  end
+  tick(); cs_n=1; dq_oe=0; tick(); sclk=mode[1];
+endtask
