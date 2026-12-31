@@ -14,4 +14,15 @@ interface spi_checker(
     !cs_n && $rose(sclk));
   c_spi_fault_condition: cover property (@(posedge clk) disable iff (rst_n!==1'b1)
      (!cs_n));
- endinterface
+
+  // Opt in before releasing reset. These checks assume connected pins.
+  bit strict_pins=0;
+  a_spi_select: assert property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (1) |-> (!$isunknown(cs_n))) else $error("SPI_PIN_SELECT");
+  c_spi_select_trigger: cover property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (1));
+  a_spi_drive: assert property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (!cs_n && |dq_oe) |-> (!$isunknown(dq_out & dq_oe))) else $error("SPI_PIN_DRIVE");
+  c_spi_drive_trigger: cover property (@(posedge clk) disable iff (rst_n!==1'b1 || !strict_pins)
+    (!cs_n && |dq_oe));
+endinterface

@@ -97,3 +97,7 @@ See [register-controlled protection](spec/protection.md) for absolute and comple
 ## Protection-aware erase planning
 
 See [guarded_erase](spec/guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.
+
+## Base pin checks
+
+See the [property inventory](spec/pin_checks.md) for strict_pins configuration, signal assumptions and runtime status.

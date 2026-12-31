@@ -1,3 +1,8 @@
-id,kind,expression,status
-SPI_001,ASSERT,"!cs_n |-> !$isunknown({sclk,dq_oe})",NOT_RUN
-SPI_002,COVER,"!cs_n && $rose(sclk)",NOT_RUN
+id,kind,expression,status,label,disable_iff
+SPI_001,ASSERT,"!cs_n |-> !$isunknown({sclk,dq_oe})",NOT_RUN,a_spi_001,rst_n!==1'b1
+SPI_002,COVER,!cs_n && $rose(sclk),NOT_RUN,c_spi_activity,rst_n!==1'b1
+C_SPI_FAULT_CONDITION,COVER,(!cs_n),NOT_RUN,c_spi_fault_condition,rst_n!==1'b1
+A_SPI_SELECT,ASSERT,(1) |-> (!$isunknown(cs_n)),NOT_RUN,a_spi_select,rst_n!==1'b1 || !strict_pins
+C_SPI_SELECT_TRIGGER,COVER,(1),NOT_RUN,c_spi_select_trigger,rst_n!==1'b1 || !strict_pins
+A_SPI_DRIVE,ASSERT,(!cs_n && |dq_oe) |-> (!$isunknown(dq_out & dq_oe)),NOT_RUN,a_spi_drive,rst_n!==1'b1 || !strict_pins
+C_SPI_DRIVE_TRIGGER,COVER,(!cs_n && |dq_oe),NOT_RUN,c_spi_drive_trigger,rst_n!==1'b1 || !strict_pins
