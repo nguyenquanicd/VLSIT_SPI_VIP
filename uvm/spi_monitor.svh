@@ -229,7 +229,7 @@ class spi_monitor extends uvm_monitor;
     if(frame.malformed || position || dummy) begin
       frame.malformed=1; frame.reason="Incomplete QPI selection"; return;
     end
-    want=op===8'hc0?2:1;
+    want=op===8'hc0 ? 2:1;
     if(op inside {8'h0b,8'h0c}) begin
       if(frame.words.size()<4 || $isunknown({frame.words[1][7:0],frame.words[2][7:0],frame.words[3][7:0]})) begin
         frame.malformed=1; frame.reason="Incomplete QPI read address"; return;

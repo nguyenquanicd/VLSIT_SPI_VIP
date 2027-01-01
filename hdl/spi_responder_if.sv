@@ -382,7 +382,7 @@ interface spi_responder_if  (
     if(frame_qpi && tr.data[0][7:0] inside {8'h0b,8'h0c}) begin
       if(phase_no<4 || $realtime<busy_until || $isunknown(quad_origin(tr))) return 8'hff;
       return array_byte(quad_io_address(quad_origin(tr),phase_no-4,
-                        tr.data[0][7:0]==8'h0c?qpi_wrap_length:0));
+                        tr.data[0][7:0]==8'h0c ? qpi_wrap_length:0));
     end
     if(quad_io_enabled && nor_mode_lanes(tr.data[0][7:0],frame_qpi)) begin
       logic [23:0] origin;
@@ -439,7 +439,7 @@ interface spi_responder_if  (
       return;
     end
     if(frame_qpi && op inside {8'hff,8'hc0}) begin
-      if(frame_partial || (frame_busy && !suspended) || tr.data.size()!=(op==8'hc0?2:1) ||
+      if(frame_partial || (frame_busy && !suspended) || tr.data.size()!=(op==8'hc0 ? 2:1) ||
          (op==8'hc0 && $isunknown({tr.data[1][5:4],tr.data[1][1:0]}))) tr.code[9]=1;
       else if(op==8'hff) qpi_mode=0;
       else begin
@@ -768,7 +768,7 @@ interface spi_responder_if  (
               lanes=quad_read?nor_mode_lanes(q.data[0][7:0],frame_qpi):4;
               double_rate=0;
             end else if(frame_qpi) begin
-              turnaround=phase_no && q.data[0][7:0]===8'h05?1:4;
+              turnaround=phase_no && q.data[0][7:0]===8'h05 ? 1:4;
               dummy_edges=qpi_read?qpi_dummy_edges(qpi_parameter,0):0;
             end else if(phase_no && operations.exists(q.data[0][7:0])) begin
               operation_t op;

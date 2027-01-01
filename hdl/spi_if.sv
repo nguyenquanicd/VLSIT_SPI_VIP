@@ -29,7 +29,7 @@ function automatic bit quad_io_opcode(input logic [7:0] op);
 endfunction
 
 function automatic int unsigned nor_mode_lanes(input logic [7:0] op,input bit qpi);
-  if(qpi) return op===8'heb?4:0;
+  if(qpi) return op===8'heb ? 4:0;
   if(op===8'hbb) return 2;
   return quad_io_opcode(op)?4:0;
 endfunction
