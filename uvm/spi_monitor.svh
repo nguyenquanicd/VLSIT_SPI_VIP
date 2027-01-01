@@ -12,6 +12,8 @@ class spi_transfer extends uvm_sequence_item;
   logic [39:0] nor_address;
   bit nor_address_valid,opcode_omitted,qpi;
   bit nor_reset_enable_seen,nor_reset_sequence,nor_reset_ignored;
+  logic [63:0] nor_identity='0;
+  int unsigned nor_identity_length;
   int unsigned wrap_bytes,nor_mode_width;
   logic [31:0] nor_mode_bits;
   longint unsigned valid_bits;
@@ -38,6 +40,7 @@ class spi_transfer extends uvm_sequence_item;
     nor_address_valid=source.nor_address_valid;
     opcode_omitted=source.opcode_omitted; wrap_bytes=source.wrap_bytes; qpi=source.qpi;
     valid_bits=source.valid_bits;
+    nor_identity=source.nor_identity; nor_identity_length=source.nor_identity_length;
     nor_reset_enable_seen=source.nor_reset_enable_seen;
     nor_reset_sequence=source.nor_reset_sequence; nor_reset_ignored=source.nor_reset_ignored;
     nor_mode_width=source.nor_mode_width; nor_mode_bits=source.nor_mode_bits;
@@ -56,6 +59,7 @@ class spi_transfer extends uvm_sequence_item;
        wrap_bytes!=other.wrap_bytes) return 0;
     if(nor_reset_enable_seen!=other.nor_reset_enable_seen || nor_reset_sequence!=other.nor_reset_sequence ||
        nor_reset_ignored!=other.nor_reset_ignored) return 0;
+    if(nor_identity!==other.nor_identity || nor_identity_length!=other.nor_identity_length) return 0;
     if(valid_bits!==other.valid_bits || nor_mode_width!=other.nor_mode_width ||
        nor_mode_bits!==other.nor_mode_bits) return 0;
     return 1;
@@ -99,6 +103,8 @@ class spi_transfer extends uvm_sequence_item;
     recorder.record_field("nor_reset_enable_seen",nor_reset_enable_seen,1,UVM_BIN);
     recorder.record_field("nor_reset_sequence",nor_reset_sequence,1,UVM_BIN);
     recorder.record_field("nor_reset_ignored",nor_reset_ignored,1,UVM_BIN);
+    recorder.record_field("nor_identity",nor_identity,64,UVM_HEX);
+    recorder.record_field("nor_identity_length",nor_identity_length,32,UVM_DEC);
     recorder.record_field("wrap_bytes",wrap_bytes,32,UVM_DEC);
     recorder.record_field("selected_device",selected_device,32,UVM_DEC);
     recorder.record_string("reason",reason);
@@ -201,7 +207,8 @@ class spi_monitor extends uvm_monitor;
   logic [7:0] observed_bank[int unsigned];
   bit observed_four_byte[int unsigned],nor_reset_armed[int unsigned];
   realtime nor_reset_ready_at[int unsigned];
-  bit auto_nor,auto_quad;
+  bit auto_nor,auto_quad,auto_identity;
+  spi_service_types::nor_id_layout_t identity_layout;
   byte unsigned quad_next[int unsigned];
   int unsigned quad_wrap[int unsigned],qpi_wrap[int unsigned];
   bit qpi_devices[int unsigned];
@@ -247,7 +254,26 @@ class spi_monitor extends uvm_monitor;
     op=frame.words.size()?frame.words[0][7:0]:'x;
     if(observe_nor_reset(device,op)) return;
     if(!frame.words.size()) return;
-    op=frame.words[0][7:0];
+    if(identity_layout.result_bytes) begin
+      int first_result;
+      first_result=identity_layout.header_bytes;
+      if(frame.malformed || position || dummy ||
+         !spi_service_types::nor_id_header_valid(frame.words,identity_layout) ||
+         frame.returned.size()<first_result+identity_layout.result_bytes) begin
+        frame.malformed=1; frame.reason="Incomplete or malformed NOR identity response";
+        return;
+      end
+      for(int i=0;i<identity_layout.result_bytes;i++) begin
+        if($isunknown(frame.returned[first_result+i])) begin
+          frame.nor_identity='0;
+          frame.malformed=1; frame.reason="Unknown NOR identity data";
+          return;
+        end
+        frame.nor_identity=(frame.nor_identity<<8)|frame.returned[first_result+i];
+      end
+      frame.nor_identity_length=identity_layout.result_bytes;
+      return;
+    end
     if(auto_quad) begin
       if((!frame.qpi && op===8'h38) || (frame.qpi && op inside {8'hff,8'hc0,8'h0b,8'h0c})) begin
         finish_qpi(op);
@@ -442,6 +468,9 @@ class spi_monitor extends uvm_monitor;
         frame.malformed=1; frame.reason="CS asserted with wrong SCLK polarity";
       end
       auto_nor=cfg.monitor_nor && !layout.phases.size() && !layout.words.size();
+      auto_identity=auto_nor && cfg.monitor_nor_identity.exists(frame.selected_device) &&
+                    cfg.monitor_nor_identity[frame.selected_device];
+      identity_layout='0;
       auto_quad=auto_nor && cfg.monitor_quad_io.exists(frame.selected_device) &&
                 cfg.monitor_quad_io[frame.selected_device];
       if(auto_quad && p.sclk!==layout.clock_mode[1]) begin
@@ -512,6 +541,7 @@ class spi_monitor extends uvm_monitor;
         if(data_width) width=data_width;
         else if(frame.words[0][7:0]===8'h77) width=4;
       end
+      if(byte_index && identity_layout.result_bytes) width=identity_layout.lanes;
     end
     if(phase_index<layout.phases.size()) begin
       width=layout.phases[phase_index].lanes; ddr=layout.phases[phase_index].ddr;
@@ -539,6 +569,13 @@ class spi_monitor extends uvm_monitor;
     frame.valid_bits+=width; position+=width;
     if(position==8) begin
       position=0; byte_index++;
+      if(auto_identity && !frame.opcode_omitted && byte_index==1)
+        identity_layout=spi_service_types::nor_id_layout(frame.words[0][7:0],frame.qpi);
+      if(identity_layout.result_bytes && byte_index==identity_layout.header_bytes &&
+         identity_layout.dummy_edges) begin
+        skip_trailing=!layout.clock_mode[0];
+        dummy=identity_layout.dummy_edges;
+      end
       if(auto_nor && !frame.qpi && cfg.monitor_dedicated_4byte && byte_index==1 &&
          cfg.monitor_dedicated_opcode(frame.selected_device,frame.words[0][7:0])) address_count=4;
       if(auto_nor && cfg.monitor_dedicated_4byte && !frame.qpi && byte_index==1 &&

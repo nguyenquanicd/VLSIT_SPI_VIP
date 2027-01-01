@@ -205,6 +205,41 @@ task automatic nor_qpi_control(input bit [1:0] mode,input byte unsigned opcode,
   endcase
 endtask
 
+task automatic nor_read_identity(input bit [1:0] mode,input logic [7:0] opcode,
+    output logic [63:0] identity,output int unsigned length,output int status);
+  spi_service_types::nor_id_layout_t shape;
+  phase_t instruction,address_phase,response,plan[$];
+  int unsigned device,epoch;
+  bit qpi;
+  identity='0; length=0; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || $isunknown({device,opcode}) || device>=device_count ||
+     !(mode inside {0,3}) || cs_n!==1 || quad_io_next.exists(device)) return;
+  qpi=qpi_enabled.exists(device);
+  shape=spi_service_types::nor_id_layout(opcode,qpi);
+  if(!shape.result_bytes) return;
+
+  instruction='{lanes:(qpi?4:1),ddr:0,read_en:0,lsb:0,dummy_edges:0,bytes:'{opcode}};
+  plan.push_back(instruction);
+  if(shape.header_bytes>1) begin
+    address_phase='{lanes:shape.lanes,ddr:0,read_en:0,lsb:0,dummy_edges:0,bytes:'{0,0,0}};
+    if(shape.header_bytes==5) address_phase.bytes.push_back(8'hff);
+    plan.push_back(address_phase);
+  end
+  response='{lanes:shape.lanes,ddr:0,read_en:1,lsb:0,dummy_edges:shape.dummy_edges,bytes:{}};
+  repeat(shape.result_bytes) response.bytes.push_back(0);
+  plan.push_back(response);
+  transaction(mode,plan,status);
+  if(status) return;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  response=plan[$];
+  foreach(response.bytes[i]) begin
+    if($isunknown(response.bytes[i])) begin status=2; identity='0; return; end
+    identity=(identity<<8)|response.bytes[i];
+  end
+  length=shape.result_bytes;
+endtask
+
 task automatic nor_soft_reset(input bit [1:0] mode,input time recovery,output int status,
                               input time select_gap=50ns);
   int unsigned device,epoch;

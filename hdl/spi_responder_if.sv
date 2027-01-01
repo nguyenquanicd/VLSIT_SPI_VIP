@@ -228,6 +228,9 @@ interface spi_responder_if  (
     $fclose(fd); return n;
   endfunction
   bit [23:0] jedec_id=24'hef4018;
+  bit nor_identification_enabled;
+  logic [63:0] nor_unique_id;
+  logic [7:0] nor_legacy_device_id;
   realtime busy_until=0,program_ns=50000,erase_ns=1000000;
   // Optional deferred NOR policy. The active operation owns its absolute
   // range even if software changes banks during a suspended read.
@@ -410,10 +413,40 @@ interface spi_responder_if  (
     return 1;
   endfunction
 
+  function automatic bit enable_nor_identification(input logic [63:0] unique_id,
+                                                    input logic [7:0] legacy_device_id);
+    if(running || $isunknown({unique_id,legacy_device_id})) return 0;
+    nor_identification_enabled=1;
+    nor_unique_id=unique_id;
+    nor_legacy_device_id=legacy_device_id;
+    return 1;
+  endfunction
+
+  function automatic bit nor_identity_driven(packet tr,input nor_id_layout_t identity,
+                                               input int phase_no);
+    if(frame_reset_busy || frame_power!=POWER_READY || frame_busy || phase_no<identity.header_bytes ||
+       !nor_id_header_valid(tr.data,identity)) return 0;
+    return identity.result_bytes==2 || phase_no<identity.header_bytes+identity.result_bytes;
+  endfunction
+
   function automatic byte unsigned lookup(packet tr,int phase_no);
     longint unsigned a;
+    nor_id_layout_t identity;
+    int index;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
+    if(nor_identification_enabled && !tr.opcode_omitted) begin
+      identity=nor_id_layout(tr.data[0][7:0],frame_qpi);
+      if(identity.result_bytes) begin
+        if(!nor_identity_driven(tr,identity,phase_no)) return 8'hff;
+        index=phase_no-identity.header_bytes;
+        case(tr.data[0][7:0])
+          8'h9f: return jedec_id[23-index*8-:8];
+          8'h4b: return nor_unique_id[63-index*8-:8];
+          default: return index%2 ? nor_legacy_device_id : jedec_id[23:16];
+        endcase
+      end
+    end
     if(frame_qpi && tr.data[0][7:0] inside {8'h0b,8'h0c}) begin
       if(phase_no<4 || $realtime<busy_until || $isunknown(quad_origin(tr))) return 8'hff;
       return array_byte(quad_io_address(quad_origin(tr),phase_no-4,
@@ -520,6 +553,7 @@ interface spi_responder_if  (
     byte unsigned op,wire_op;
     int unsigned dedicated_erase;
     bit dedicated,from_4bait;
+    nor_id_layout_t identity;
     finish_array();
     if(handle_nor_reset(tr)) return;
     if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
@@ -527,6 +561,14 @@ interface spi_responder_if  (
     from_4bait=geometry!=null && geometry.four_byte_ptr!=0;
     dedicated_erase=0;
     if(power_handles(tr,op)) return;
+    if(nor_identification_enabled && !tr.opcode_omitted) begin
+      identity=nor_id_layout(op,frame_qpi);
+      if(identity.result_bytes) begin
+        if(frame_partial || !nor_id_header_valid(tr.data,identity) ||
+           tr.returned.size()<identity.result_bytes) tr.code[11]=1;
+        return;
+      end
+    end
     if(dedicated) begin
       if(frame_partial || tr.data.size()<5) begin tr.code[9]=1; return; end
       for(int i=1;i<=4;i++) if($isunknown(tr.data[i][7:0])) begin
@@ -845,7 +887,8 @@ interface spi_responder_if  (
     wait(cs_n===0);
     frame_qpi=flash_enabled && quad_io_enabled && qpi_mode;
     frame_reset_busy=nor_reset_enabled && $realtime<nor_reset_ready_at;
-    if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes || nor_reset_enabled)) begin
+    if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes ||
+                         nor_reset_enabled || nor_identification_enabled)) begin
       finish_array();
       quad_dummy_complete=0;
       frame_partial=0; frame_power=power_state();
@@ -872,10 +915,11 @@ interface spi_responder_if  (
         logic [31:0] v;
         bit double_rate,quad_read,quad_wrap,qpi_read,dedicated,sfdp_io;
         spi_service_types::nor_io_t io_timing;
+        nor_id_layout_t identity;
         logic [7:0] decode_op;
         phase_no=q.opcode_omitted?1:0;
         forever begin
-          double_rate=ddr;
+          double_rate=ddr; identity='0;
           lanes=phase_no==0?command_lanes:data_lanes;
           if(flash_enabled) begin
             lanes=frame_qpi?4:1;
@@ -900,7 +944,12 @@ interface spi_responder_if  (
             quad_read=quad_io_enabled && phase_no && nor_mode_lanes(q.data[0][7:0],frame_qpi)!=0;
             quad_wrap=quad_io_enabled && !frame_qpi && phase_no && q.data[0][7:0]===8'h77;
             qpi_read=frame_qpi && phase_no && q.data[0][7:0] inside {8'h0b,8'h0c};
-            if(quad_read || quad_wrap) begin
+            if(nor_identification_enabled && phase_no && !q.opcode_omitted)
+              identity=nor_id_layout(q.data[0][7:0],frame_qpi);
+            if(identity.result_bytes) begin
+              lanes=identity.lanes; turnaround=identity.header_bytes;
+              dummy_edges=identity.dummy_edges; double_rate=0;
+            end else if(quad_read || quad_wrap) begin
               turnaround=5;
               dummy_edges=frame_qpi?qpi_dummy_edges(qpi_parameter,1):
                          quad_read?quad_io_dummy_edges(q.data[0][7:0]):0;
@@ -976,6 +1025,9 @@ interface spi_responder_if  (
                 dq_oe=((frame_power inside {POWER_READY,POWER_ASLEEP}) &&
                        !frame_busy && phase_no>signature_dummy)?8'h02:0;
             end
+            if(identity.result_bytes)
+              dq_oe=nor_identity_driven(q,identity,phase_no) ? (lanes==1?2:(1<<lanes)-1) : 0;
+            else if(!phase_no && nor_identification_enabled) dq_oe=0;
             if(nor_reset_enabled && (frame_reset_busy || !phase_no ||
                (q.data[0][7:0] inside {8'h66,8'h99}))) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
@@ -985,6 +1037,8 @@ interface spi_responder_if  (
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
+          if(identity.result_bytes && nor_identity_driven(q,identity,phase_no))
+            q.returned.push_back(reply_byte[7:0]);
           if((quad_read || qpi_read || sfdp_io || (dedicated && decode_op inside {8'h03,8'h0b,8'h3b,8'h6b}))
              && phase_no>=turnaround) q.returned.push_back(reply_byte[7:0]);
           if(phase_no==0 && opcodes.exists(v[7:0])) r=opcodes[v[7:0]];
@@ -1007,6 +1061,16 @@ interface spi_responder_if  (
         $fatal(1,"Invalid NOR software reset profile or opcode conflict");
       foreach(aliases[op])
         if(aliases[op] inside {8'h66,8'h99}) $fatal(1,"NOR reset opcodes cannot be alias targets");
+    end
+    if(nor_identification_enabled) begin
+      byte unsigned reserved[5]='{8'h4b,8'h90,8'h92,8'h94,8'h9f};
+      if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}))
+        $fatal(1,"NOR identification requires the SDR flash profile");
+      foreach(reserved[i])
+        if(nor_reset_opcode_conflict(reserved[i])) $fatal(1,"NOR identification opcode conflict");
+      foreach(aliases[op])
+        if(aliases[op] inside {8'h4b,8'h90,8'h92,8'h94,8'h9f})
+          $fatal(1,"NOR identification opcodes cannot be alias targets");
     end
     if(quad_io_enabled && !quad_io_config_valid()) $fatal(1,"Invalid NOR Quad I/O profile");
     if(dedicated_4byte_opcodes) begin

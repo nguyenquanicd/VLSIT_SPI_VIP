@@ -50,6 +50,7 @@ class spi_cfg extends uvm_object;
            (op===8'h3e && monitor_4bait_quad_program.exists(device));
   endfunction
   bit monitor_quad_io[int unsigned]; // enabled device chip selects
+  bit monitor_nor_identity[int unsigned]; // enabled device chip selects
   time monitor_nor_reset_recovery[int unsigned];
   bit monitor_nor_reset_four_byte[int unsigned];
 

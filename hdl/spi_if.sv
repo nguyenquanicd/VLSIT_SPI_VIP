@@ -28,6 +28,33 @@ typedef struct packed {
   int unsigned lanes,mode_clocks,wait_clocks;
 } nor_io_t;
 
+typedef struct packed {
+  int unsigned lanes,header_bytes,dummy_edges,result_bytes;
+} nor_id_layout_t;
+
+function automatic nor_id_layout_t nor_id_layout(input logic [7:0] op,input bit qpi);
+  if(qpi) begin
+    if(op===8'h9f) return '{4,1,0,3};
+    return '0;
+  end
+  case(op)
+    8'h9f: return '{1,1,0,3};
+    8'h4b: return '{1,1,64,8};
+    8'h90: return '{1,4,0,2};
+    8'h92: return '{2,5,0,2};
+    8'h94: return '{4,5,8,2};
+    default: return '0;
+  endcase
+endfunction
+
+function automatic bit nor_id_header_valid(input logic [31:0] data[$],
+                                           input nor_id_layout_t layout);
+  if(!layout.result_bytes || data.size()<layout.header_bytes) return 0;
+  if(layout.header_bytes>=4 && {data[1][7:0],data[2][7:0],data[3][7:0]}!==24'b0) return 0;
+  if(layout.header_bytes==5 && (data[4][7:4]!==4'hf || $isunknown(data[4][3:0]))) return 0;
+  return 1;
+endfunction
+
 function automatic bit nor_sfdp_io_opcode(input logic [7:0] op);
   return op inside {8'h3c,8'h6c,8'hbc,8'hec};
 endfunction
