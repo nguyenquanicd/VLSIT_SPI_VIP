@@ -81,3 +81,7 @@ See [Emit released trailing SPI clock edges before chip deselection](trailing_du
 ## Stack-aware NOR resume
 
 See [Resume selected levels of a NOR operation stack](resume_levels.md). Runtime qualification remains NOT_RUN.
+
+## NOR Quad I/O continuous read
+
+See [per-device Quad I/O continuation and burst wrap](quad_io_continuous.md). Runtime qualification remains NOT_RUN.

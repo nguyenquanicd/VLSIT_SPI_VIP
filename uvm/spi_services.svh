@@ -1001,3 +1001,35 @@ class spi_selection_train_cmd extends spi_service_item;
   endtask
 endclass
 typedef spi_service_seq #(spi_selection_train_cmd) spi_selection_train_seq;
+
+class spi_nor_quad_io_cmd extends spi_service_item;
+  bit p_set_wrap,p_continue_read;
+  bit [1:0] p_mode;
+  byte unsigned p_opcode=8'heb;
+  logic [23:0] p_address;
+  logic [7:0] p_payload[$];
+  int unsigned p_wrap_bytes,p_setup_extra,p_hold_extra;
+  int p_status;
+  `uvm_object_utils_begin(spi_nor_quad_io_cmd)
+    `uvm_field_int(p_set_wrap,UVM_DEFAULT)
+    `uvm_field_int(p_continue_read,UVM_DEFAULT)
+    `uvm_field_int(p_mode,UVM_DEFAULT)
+    `uvm_field_int(p_opcode,UVM_DEFAULT)
+    `uvm_field_int(p_address,UVM_DEFAULT)
+    `uvm_field_queue_int(p_payload,UVM_DEFAULT)
+    `uvm_field_int(p_wrap_bytes,UVM_DEFAULT)
+    `uvm_field_int(p_setup_extra,UVM_DEFAULT)
+    `uvm_field_int(p_hold_extra,UVM_DEFAULT)
+    `uvm_field_int(p_status,UVM_DEFAULT)
+  `uvm_object_utils_end
+  function new(string name="spi_nor_quad_io_cmd");
+    super.new(name);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    if(p_set_wrap) bus.nor_quad_wrap(p_mode,p_wrap_bytes,p_status,p_setup_extra,p_hold_extra);
+    else bus.nor_quad_read(p_mode,p_opcode,p_address,p_continue_read,p_payload,p_status,
+                           p_setup_extra,p_hold_extra);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_quad_io_cmd) spi_nor_quad_io_seq;

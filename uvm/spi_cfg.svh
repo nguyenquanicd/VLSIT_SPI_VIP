@@ -19,6 +19,7 @@ class spi_cfg extends uvm_object;
   int unsigned monitor_lanes=1;
   // Automatic decoding is used only when no explicit plan is installed.
   bit monitor_nor,monitor_four_byte;
+  bit monitor_quad_io[int unsigned]; // enabled device chip selects
   byte unsigned monitor_bank_read,monitor_bank_select,monitor_erase=8'h20;
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;

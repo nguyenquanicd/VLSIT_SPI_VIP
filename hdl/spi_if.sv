@@ -24,6 +24,37 @@ typedef struct {
   bit [1:0] flags[$];
 } transfer_t;
 
+function automatic bit quad_io_opcode(input logic [7:0] op);
+  return op inside {8'heb,8'he7,8'he3};
+endfunction
+
+function automatic int unsigned quad_io_dummy_edges(input bit [7:0] op);
+  case(op)
+    8'heb: return 8;
+    8'he7: return 4;
+    default: return 0;
+  endcase
+endfunction
+
+function automatic bit quad_io_aligned(input bit [7:0] op,input logic [23:0] address);
+  if($isunknown(address)) return 0;
+  case(op)
+    8'he7: return address[0]==0;
+    8'he3: return address[3:0]==0;
+    default: return 1;
+  endcase
+endfunction
+
+function automatic int unsigned quad_io_wrap_bytes(input logic [7:0] setting);
+  return setting[4]?0:8<<setting[6:5];
+endfunction
+
+function automatic logic [23:0] quad_io_address(input logic [23:0] origin,
+    input int unsigned index,wrap_bytes);
+  if(!wrap_bytes) return origin+index;
+  return origin-origin%wrap_bytes+(origin%wrap_bytes+index)%wrap_bytes;
+endfunction
+
 function automatic bit valid_words(input word_t plan[$],input bit require_reply);
   longint unsigned bytes_needed;
   bytes_needed=0;

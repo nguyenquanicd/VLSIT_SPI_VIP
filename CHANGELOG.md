@@ -134,3 +134,7 @@ See [Emit released trailing SPI clock edges before chip deselection](spec/traili
 ## Stack-aware NOR resume
 
 See [Resume selected levels of a NOR operation stack](spec/resume_levels.md). Runtime qualification remains NOT_RUN.
+
+## NOR Quad I/O continuous reads
+
+Added EBh, E7h and E3h mode-byte reads, continuous opcode omission, 77h burst wrap, per-device controller and passive state, and UVM sequence support. [Integration](spec/quad_io_continuous.md). Runtime qualification deferred.

@@ -111,6 +111,66 @@ task automatic nor_frame(input bit [1:0] mode,input logic [7:0] header[$],
   if(!status && rd && payload.size()) payload=plan[1].bytes;
 endtask
 
+// Each physical chip select remembers its own continuous-read opcode.
+byte unsigned quad_io_next[int unsigned];
+int unsigned quad_reset_epoch=0;
+always @(negedge rst_n) begin
+  quad_io_next.delete();
+  quad_reset_epoch++;
+end
+
+task automatic nor_quad_read(input bit [1:0] mode,input byte unsigned opcode,
+    input logic [23:0] address,input bit continue_read,
+    inout logic [7:0] payload[$],output int status,
+    input int unsigned setup_extra=0,hold_extra=0);
+  phase_t command,address_mode,data_phase,phases[$];
+  int unsigned device,epoch;
+  status=1; device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || !spi_service_types::quad_io_opcode(opcode) ||
+     !spi_service_types::quad_io_aligned(opcode,address)) return;
+  if(quad_io_next.exists(device)) begin
+    if(quad_io_next[device]!=opcode) return;
+  end else begin
+    command.lanes=1; command.dummy_edges=0; command.bytes='{opcode};
+    phases.push_back(command);
+  end
+  address_mode.lanes=4; address_mode.dummy_edges=0;
+  address_mode.bytes='{address[23:16],address[15:8],address[7:0],continue_read?8'ha0:8'hff};
+  phases.push_back(address_mode);
+  data_phase.lanes=4; data_phase.read_en=1;
+  data_phase.dummy_edges=spi_service_types::quad_io_dummy_edges(opcode);
+  data_phase.bytes=payload; phases.push_back(data_phase);
+  transaction(mode,phases,status,setup_extra,hold_extra);
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  if(!status) begin
+    payload=phases[$].bytes;
+    if(continue_read) quad_io_next[device]=opcode;
+    else quad_io_next.delete(device);
+  end
+endtask
+
+task automatic nor_quad_wrap(input bit [1:0] mode,input int unsigned wrap_bytes,
+    output int status,input int unsigned setup_extra=0,hold_extra=0);
+  phase_t command,data_phase,phases[$];
+  logic [7:0] setting;
+  int unsigned epoch;
+  status=1; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || quad_io_next.exists(selected_device)) return;
+  case(wrap_bytes)
+    0:setting=8'h10;
+    8:setting=8'h00;
+    16:setting=8'h20;
+    32:setting=8'h40;
+    64:setting=8'h60;
+    default:return;
+  endcase
+  command.lanes=1; command.dummy_edges=0; command.bytes='{8'h77};
+  data_phase.lanes=4; data_phase.dummy_edges=0; data_phase.bytes='{0,0,0,setting};
+  phases.push_back(command); phases.push_back(data_phase);
+  transaction(mode,phases,status,setup_extra,hold_extra);
+  if(rst_n!==1 || epoch!=quad_reset_epoch) status=1;
+endtask
+
 task automatic nor_wait(input bit [1:0] mode,input int unsigned polls,output int status);
   logic [7:0] sample_q[$];
   sample_q.push_back(0);

@@ -8,6 +8,8 @@ package spi_responder_pkg;
     bit [63:0] address;
     bit [31:0] id,meta,code;
     bit write;
+    bit opcode_omitted;
+    int unsigned wrap_bytes;
     int unsigned delay_cycles,count;
     logic [31:0] data[$],mask[$],side[$],returned[$];
     function logic [31:0] word(int unsigned i);
@@ -28,6 +30,11 @@ interface spi_responder_if  (
 );
   timeunit 1ns; timeprecision 1ps;
   import spi_responder_pkg::*;
+  import spi_service_types::quad_io_opcode;
+  import spi_service_types::quad_io_aligned;
+  import spi_service_types::quad_io_dummy_edges;
+  import spi_service_types::quad_io_address;
+  import spi_service_types::quad_io_wrap_bytes;
   mailbox #(packet) requests=new();
   mailbox #(packet) replies=new();
   bit blocking_reply=0;
@@ -61,6 +68,35 @@ interface spi_responder_if  (
   longint unsigned capacity_bytes=0;
   bit bank_enabled,bank_needs_wren;
   byte unsigned current_bank,bank_write_opcode,bank_read_opcode;
+  bit quad_io_enabled,quad_dummy_complete;
+  byte unsigned quad_io_next;
+  int unsigned quad_wrap_bytes;
+
+  function automatic bit enable_quad_io();
+    if(running) return 0;
+    quad_io_enabled=1;
+    return 1;
+  endfunction
+
+  function automatic bit quad_io_config_valid();
+    byte unsigned reserved[4]='{8'heb,8'he7,8'he3,8'h77};
+    if(!flash_enabled || !(mode inside {0,3}) || lsb_first || ddr) return 0;
+    foreach(reserved[i]) begin
+      byte unsigned op;
+      op=reserved[i];
+      if(operations.exists(op) || aliases.exists(op) || erase_bytes.exists(op) ||
+         opcodes.exists(op) || op inside {flag_status_opcode,clear_flags_opcode,depth_opcode} ||
+         (bank_enabled && op inside {bank_read_opcode,bank_write_opcode}) ||
+         (power_enabled && op inside {sleep_op,wake_op}) ||
+         (protection_enabled && op inside {protection_read_op,protection_write_op}) ||
+         (suspend_enabled && op inside {suspend_opcode,resume_opcode})) return 0;
+    end
+    return 1;
+  endfunction
+
+  function automatic logic [23:0] quad_origin(input packet q);
+    return {q.data[1][7:0],q.data[2][7:0],q.data[3][7:0]};
+  endfunction
   function automatic longint unsigned bank_base(input int unsigned n);
     if(!bank_enabled || !(n inside {3,4})) return 0;
     return longint'(current_bank)<<(8*n);
@@ -338,6 +374,15 @@ interface spi_responder_if  (
     longint unsigned a;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
+    if(quad_io_enabled && quad_io_opcode(tr.data[0][7:0])) begin
+      logic [23:0] origin;
+      if(phase_no<5) return 8'hff;
+      origin=quad_origin(tr);
+      if(!quad_io_aligned(tr.data[0][7:0],origin) ||
+         $realtime<busy_until) return 8'hff;
+      return array_byte(quad_io_address(origin,phase_no-5,
+                        tr.data[0][7:0]==8'he3?0:quad_wrap_bytes));
+    end
     if(power_enabled && tr.data[0][7:0]==wake_op) return electronic_id;
     if(protection_enabled && tr.data[0][7:0]==protection_read_op) return protection_value;
     if(bank_enabled && tr.data[0][7:0]==bank_read_opcode) return current_bank;
@@ -378,6 +423,23 @@ interface spi_responder_if  (
     if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
     op=tr.data[0]; addr_len=four_byte?4:3;
     if(power_handles(tr,op)) return;
+    if(quad_io_enabled && op==8'h77) begin
+      if(frame_partial || tr.data.size()!=5 || frame_busy || $isunknown(tr.data[4][6:4]))
+        tr.code[9]=1;
+      else quad_wrap_bytes=quad_io_wrap_bytes(tr.data[4][7:0]);
+      return;
+    end
+    if(quad_io_enabled && quad_io_opcode(op)) begin
+      if(frame_partial || tr.data.size()<5 || !quad_dummy_complete ||
+         !quad_io_aligned(op,quad_origin(tr)) || $isunknown(tr.data[4][5:4]) ||
+         (frame_busy && !suspended)) tr.code[9]=1;
+      else begin
+        quad_io_next=(tr.data[4][5:4]==2'b10)?op:0;
+        tr.address=quad_origin(tr);
+        tr.wrap_bytes=op==8'he3?0:quad_wrap_bytes;
+      end
+      return;
+    end
     if(suspend_enabled && tr.data.size()==1) begin
       if(op==suspend_opcode) begin
         if(pending_array && !suspended) begin
@@ -615,25 +677,31 @@ interface spi_responder_if  (
     packet q,r;
     selection_t selection;
     wait(cs_n===0);
-    if(flash_enabled && power_enabled) begin
+    if(flash_enabled && (power_enabled || quad_io_enabled)) begin
       finish_array();
+      quad_dummy_complete=0;
       frame_partial=0; frame_power=power_state();
       frame_busy=pending_array || suspended || $realtime<busy_until;
     end
-    if(!(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
+    if(!quad_io_next && !(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
        plans.try_get(selection)) begin
       if(selection.words.size()) respond_words(selection.words,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
       else respond_phases(selection.phases,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
       return;
     end
     q=new(); if(flash_enabled) r=new(); else next_reply(r);
+    if(flash_enabled && quad_io_enabled && quad_io_next &&
+       (!power_enabled || frame_power==POWER_READY)) begin
+      q.opcode_omitted=1;
+      q.data.push_back(quad_io_next);
+    end
     fork
       begin
         int lanes,n,phase_no,idx;
         logic [31:0] reply_byte;
         logic [31:0] v;
-        bit double_rate;
-        phase_no=0;
+        bit double_rate,quad_read,quad_wrap;
+        phase_no=q.opcode_omitted?1:0;
         forever begin
           double_rate=ddr;
           lanes=phase_no==0?command_lanes:data_lanes;
@@ -646,7 +714,13 @@ interface spi_responder_if  (
               turnaround=(four_byte && q.data[0]!=8'h5a)?5:4;
               dummy_edges=q.data[0] inside {8'h0b,8'h6b,8'h5a}?16:0;
             end
-            if(phase_no && operations.exists(q.data[0][7:0])) begin
+            quad_read=quad_io_enabled && phase_no && quad_io_opcode(q.data[0][7:0]);
+            quad_wrap=quad_io_enabled && phase_no && q.data[0][7:0]===8'h77;
+            if(quad_read || quad_wrap) begin
+              turnaround=5;
+              dummy_edges=quad_read?quad_io_dummy_edges(q.data[0][7:0]):0;
+              lanes=4; double_rate=0;
+            end else if(phase_no && operations.exists(q.data[0][7:0])) begin
               operation_t op;
               op=operations[q.data[0][7:0]];
               turnaround=1+op.address_bytes; dummy_edges=2*op.dummy_clocks;
@@ -666,11 +740,15 @@ interface spi_responder_if  (
           if(phase_no==turnaround && dummy_edges) begin
             dq_oe=0; repeat(dummy_edges) @(sclk);
           end
+          if(quad_read && phase_no==turnaround) quad_dummy_complete=1;
           for(int k=0;k<n;k++) begin
             if(!double_rate && mode[0]) @(sclk);
             idx=lsb_first?k*lanes:8-(k+1)*lanes;
             dq_oe=lanes==1?2:(phase_no>=turnaround?(1<<lanes)-1:0);
-            if(flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
+            if(flash_enabled && quad_io_enabled && (!phase_no || quad_wrap ||
+               (quad_read && (phase_no<turnaround || !quad_io_aligned(q.data[0][7:0],quad_origin(q)) ||
+                              (frame_busy && !suspended))))) dq_oe=0;
+            else if(flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
             end else if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
             if(flash_enabled && power_enabled) begin
@@ -686,6 +764,7 @@ interface spi_responder_if  (
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
+          if(quad_read && phase_no>=turnaround) q.returned.push_back(reply_byte[7:0]);
           if(phase_no==0 && opcodes.exists(v[7:0])) r=opcodes[v[7:0]];
           if(!double_rate && !mode[0]) @(sclk);
           phase_no++;
@@ -700,6 +779,7 @@ interface spi_responder_if  (
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
+    if(quad_io_enabled && !quad_io_config_valid()) $fatal(1,"Invalid NOR Quad I/O profile");
     running=1;
     idle();
     forever begin
@@ -710,7 +790,7 @@ interface spi_responder_if  (
       join_any
       disable fork;
       idle();
-      current_bank=0; write_enabled=0;
+      current_bank=0; write_enabled=0; quad_io_next=0; quad_wrap_bytes=0;
       power_down=0; power_deadline=0; frame_power=POWER_READY; frame_busy=0;
       protection_value=protection_reset;
       protection_frozen=|(protection_reset & freeze_mask);
