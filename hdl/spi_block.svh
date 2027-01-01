@@ -416,13 +416,13 @@ task automatic bank_transfer(input bit [1:0] mode,input bit four_byte,
 endtask
 
 
-// One explicit 4BAIT Dual/Quad read, with optional sub-byte mode clocks.
+// One explicit SFDP Dual/Quad read, with optional sub-byte mode clocks.
 task automatic nor_sfdp_io_read(input bit [1:0] mode,input byte unsigned opcode,
     input logic [31:0] address,mode_pattern,
-    inout logic [7:0] payload[$],output int unsigned status);
+    inout logic [7:0] payload[$],output int unsigned status,input int unsigned address_bytes=0);
   spi_service_types::nor_geometry map;
   spi_service_types::nor_io_t timing;
-  int unsigned lanes[$],widths[$],directions[$],gaps[$],offsets[$],mode_width;
+  int unsigned lanes[$],widths[$],directions[$],gaps[$],offsets[$],mode_width,addr_bytes;
   bit ddrs[$],lsbs[$];
   bit [1:0] flags[$];
   logic [31:0] tx[$],rx[$];
@@ -433,11 +433,20 @@ task automatic nor_sfdp_io_read(input bit [1:0] mode,input byte unsigned opcode,
   map=get_device_geometry(selected_device);
   if(map==null || !map.io_timing.exists(opcode) ||
      64'(address)+payload.size()>map.capacity) return;
+  if(spi_service_types::nor_sfdp_io_opcode(opcode)) begin
+    if(!(address_bytes inside {0,4})) return;
+    addr_bytes=4;
+  end else begin
+    addr_bytes=address_bytes ? address_bytes : (map.address_mode==2 ? 4 : 3);
+    if(!(addr_bytes inside {3,4}) || (map.address_mode==0 && addr_bytes!=3) ||
+       (map.address_mode==2 && addr_bytes!=4) ||
+       (addr_bytes==3 && 64'(address)+payload.size()>64'h1000000)) return;
+  end
   timing=map.io_timing[opcode];
   mode_width=timing.lanes*timing.mode_clocks;
   for(int i=0;i<mode_width;i++) if($isunknown(mode_pattern[i])) return;
 
-  lanes='{1,spi_service_types::nor_sfdp_address_lanes(opcode)}; widths='{8,32}; directions='{0,0};
+  lanes='{1,spi_service_types::nor_sfdp_address_lanes(opcode)}; widths='{8,8*addr_bytes}; directions='{0,0};
   gaps='{0,0}; ddrs='{0,0}; lsbs='{0,0}; tx='{32'(opcode),address};
   if(mode_width) begin
     lanes.push_back(timing.lanes); widths.push_back(mode_width);

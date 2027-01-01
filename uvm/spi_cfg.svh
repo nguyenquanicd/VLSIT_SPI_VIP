@@ -18,7 +18,7 @@ class spi_cfg extends uvm_object;
   bit monitor_ddr,monitor_lsb,allow_partial_byte;
   int unsigned monitor_lanes=1;
   // Automatic decoding is used only when no explicit plan is installed.
-  bit monitor_nor,monitor_four_byte,monitor_dedicated_4byte;
+  bit monitor_nor,monitor_four_byte,monitor_dedicated_4byte,monitor_bfpt_io;
   bit monitor_4bait_erase[bit [39:0]];
   spi_service_types::nor_io_t monitor_io_timing[bit [39:0]];
   bit monitor_4bait_quad_program[int unsigned];

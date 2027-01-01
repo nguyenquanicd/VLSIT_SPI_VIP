@@ -69,6 +69,7 @@ interface spi_responder_if  (
   packet opcodes[bit[7:0]];
   // Optional stimulus policy, never a DUT reference.
   bit flash_enabled=0,write_enabled=0,four_byte=0;
+  bit bfpt_io_enabled;
   bit nor_reset_enabled,nor_reset_armed,nor_reset_default_four_byte,frame_reset_busy;
   time nor_reset_recovery=30us;
   realtime nor_reset_ready_at;
@@ -368,6 +369,22 @@ interface spi_responder_if  (
     for(int j=1;j<=address_bytes(tr.data[0][7:0]);j++) a=(a<<8)|tr.data[j][7:0];
     return frame_qpi || is_dedicated(tr.data[0][7:0])?a:bank_base(address_bytes(tr.data[0][7:0]))+a;
   endfunction
+
+  function automatic bit bfpt_read_active(input packet tr);
+    logic [7:0] op;
+    op=tr.data[0][7:0];
+    return bfpt_io_enabled && !frame_qpi && !tr.opcode_omitted &&
+           spi_service_types::nor_bfpt_io_opcode(op) && !operations.exists(op) &&
+           geometry!=null && geometry.io_timing.exists(op);
+  endfunction
+
+  function automatic bit sfdp_read_address_valid(input packet tr);
+    int unsigned count;
+    count=address_bytes(tr.data[0][7:0]);
+    if(tr.data.size()<=count) return 0;
+    for(int i=1;i<=count;i++) if($isunknown(tr.data[i][7:0])) return 0;
+    return 1;
+  endfunction
   function automatic bit configure_protection(input byte unsigned read_op,write_op,
       field_mask,reset_value,input byte unsigned lock_mask=0);
     if(running || !field_mask || (field_mask & lock_mask) || read_op==write_op ||
@@ -483,6 +500,11 @@ interface spi_responder_if  (
       if(phase_no<4 || $realtime<busy_until || $isunknown(quad_origin(tr))) return 8'hff;
       return array_byte(quad_io_address(quad_origin(tr),phase_no-4,
                         tr.data[0][7:0]==8'h0c ? qpi_wrap_length:0));
+    end
+    if(bfpt_read_active(tr)) begin
+      if(phase_no<turnaround || (frame_busy && !suspended) || $realtime<busy_until ||
+         !sfdp_read_address_valid(tr)) return 8'hff;
+      return array_byte(address_of(tr)+phase_no-turnaround);
     end
     if(quad_io_enabled && nor_mode_lanes(tr.data[0][7:0],frame_qpi)) begin
       logic [23:0] origin;
@@ -629,6 +651,15 @@ interface spi_responder_if  (
            tr.returned.size()<identity.result_bytes) tr.code[11]=1;
         return;
       end
+    end
+    if(bfpt_read_active(tr)) begin
+      if(frame_partial || !sfdp_read_address_valid(tr) || !quad_dummy_complete ||
+         $isunknown(tr.mode_bits) || (frame_busy && !suspended)) tr.code[9]=1;
+      else begin
+        tr.address=address_of(tr);
+        if(capacity_bytes && tr.address>=capacity_bytes) tr.code[9]=1;
+      end
+      return;
     end
     if(dedicated) begin
       if(frame_partial || tr.data.size()<5) begin tr.code[9]=1; return; end
@@ -949,7 +980,7 @@ interface spi_responder_if  (
     frame_qpi=flash_enabled && quad_io_enabled && qpi_mode;
     frame_reset_busy=nor_reset_enabled && $realtime<nor_reset_ready_at;
     if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes ||
-                         nor_reset_enabled || nor_identification_enabled)) begin
+                         nor_reset_enabled || nor_identification_enabled || bfpt_io_enabled)) begin
       finish_array();
       frame_qe=qe_value;
       quad_dummy_complete=0;
@@ -990,10 +1021,10 @@ interface spi_responder_if  (
                  !$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0]))
                 q.data[0]=aliases[q.data[0][7:0]];
               dedicated=is_dedicated(q.data[0][7:0]);
-              sfdp_io=dedicated &&
+              sfdp_io=bfpt_read_active(q) || (dedicated &&
                       (q.data[0][7:0] inside {8'hbc,8'hec} ||
                        (geometry!=null && geometry.four_byte_ptr &&
-                        spi_service_types::nor_sfdp_io_opcode(q.data[0][7:0])));
+                        spi_service_types::nor_sfdp_io_opcode(q.data[0][7:0]))));
               io_timing='0;
               if(sfdp_io && geometry!=null && geometry.io_timing.exists(q.data[0][7:0]))
                 io_timing=geometry.io_timing[q.data[0][7:0]];
@@ -1004,7 +1035,8 @@ interface spi_responder_if  (
                            (dedicated && decode_op===8'h3b))?16:0;
               if(sfdp_io) dummy_edges=2*io_timing.wait_clocks;
             end
-            quad_read=quad_io_enabled && phase_no && nor_mode_lanes(q.data[0][7:0],frame_qpi)!=0;
+            quad_read=quad_io_enabled && phase_no && !sfdp_io &&
+                      nor_mode_lanes(q.data[0][7:0],frame_qpi)!=0;
             quad_wrap=quad_io_enabled && !frame_qpi && phase_no && q.data[0][7:0]===8'h77;
             qpi_read=frame_qpi && phase_no && q.data[0][7:0] inside {8'h0b,8'h0c};
             if(nor_identification_enabled && phase_no && !q.opcode_omitted)
@@ -1030,11 +1062,14 @@ interface spi_responder_if  (
                 double_rate=address_ddr[q.data[0][7:0]];
               if(phase_no>=turnaround && payload_ddr.exists(q.data[0][7:0]))
                 double_rate=payload_ddr[q.data[0][7:0]];
+            end else if(phase_no && sfdp_io && io_timing.lanes) begin
+              double_rate=0;
+              lanes=phase_no<turnaround ? spi_service_types::nor_sfdp_address_lanes(q.data[0][7:0]) :
+                                          io_timing.lanes;
             end else if(phase_no && dedicated) begin
               double_rate=0;
               if(sfdp_io && phase_no<turnaround)
                 lanes=spi_service_types::nor_sfdp_address_lanes(q.data[0][7:0]);
-              else if(sfdp_io && io_timing.lanes) lanes=io_timing.lanes;
               else if(q.data[0][7:0]===8'h3e) lanes=4;
               else if(phase_no>=turnaround) begin
                 if(decode_op inside {8'h6b,8'h32}) lanes=4;
@@ -1081,8 +1116,8 @@ interface spi_responder_if  (
                (phase_no<turnaround || !(decode_op inside {8'h03,8'h0b,8'h3b,8'h6b,8'hbb,8'heb}) ||
                 (sfdp_io && (!io_timing.lanes || $isunknown(q.mode_bits) ||
                             (frame_busy && !suspended))))) dq_oe=0;
-            if(sfdp_io && phase_no>=turnaround &&
-               $isunknown({q.data[1][7:0],q.data[2][7:0],q.data[3][7:0],q.data[4][7:0]})) dq_oe=0;
+            if(sfdp_io && (phase_no<turnaround || !sfdp_read_address_valid(q) ||
+               $isunknown(q.mode_bits) || (frame_busy && !suspended))) dq_oe=0;
             if(flash_enabled && power_enabled) begin
               if(!phase_no || frame_power!=POWER_READY || q.data[0]==sleep_op) dq_oe=0;
               if(phase_no && q.data[0]==wake_op)

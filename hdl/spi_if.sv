@@ -59,10 +59,14 @@ function automatic bit nor_sfdp_io_opcode(input logic [7:0] op);
   return op inside {8'h3c,8'h6c,8'hbc,8'hec};
 endfunction
 
+function automatic bit nor_bfpt_io_opcode(input logic [7:0] op);
+  return op inside {8'h3b,8'h6b,8'hbb,8'heb};
+endfunction
+
 function automatic int unsigned nor_sfdp_address_lanes(input logic [7:0] op);
   case(op)
-    8'hbc: return 2;
-    8'hec: return 4;
+    8'hbb,8'hbc: return 2;
+    8'heb,8'hec: return 4;
     default: return 1;
   endcase
 endfunction
@@ -309,6 +313,14 @@ class nor_geometry;
     if(bits<8 || bits%8) return 0;
     capacity=bits/8; address_mode=image[basic+2][2:1];
     if(address_mode==3) return 0;
+    if(image[basic+2][0] && image[basic+13]==8'h3b)
+      io_timing[8'h3b]='{2,int'(image[basic+12][7:5]),int'(image[basic+12][4:0])};
+    if(image[basic+2][6] && image[basic+11]==8'h6b)
+      io_timing[8'h6b]='{4,int'(image[basic+10][7:5]),int'(image[basic+10][4:0])};
+    if(image[basic+2][4] && image[basic+15]==8'hbb)
+      io_timing[8'hbb]='{2,int'(image[basic+14][7:5]),int'(image[basic+14][4:0])};
+    if(image[basic+2][5] && image[basic+9]==8'heb)
+      io_timing[8'heb]='{4,int'(image[basic+8][7:5]),int'(image[basic+8][4:0])};
     if(words>=11) page_bytes=1<<image[basic+40][7:4];
     if(!page_bytes || page_bytes>capacity) return 0;
     for(int i=0;i<4;i++) begin

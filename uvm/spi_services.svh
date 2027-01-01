@@ -229,6 +229,7 @@ class spi_nor_sfdp_io_cmd extends spi_service_item;
   bit [1:0] p_mode;
   byte unsigned p_opcode;
   logic [31:0] p_address,p_mode_pattern='1;
+  int unsigned p_address_bytes=0;
   logic [7:0] p_payload[$];
   int unsigned p_status;
   function new(string name="spi_nor_sfdp_io_cmd");
@@ -242,6 +243,7 @@ class spi_nor_sfdp_io_cmd extends spi_service_item;
     p_opcode=src.p_opcode;
     p_address=src.p_address;
     p_mode_pattern=src.p_mode_pattern;
+    p_address_bytes=src.p_address_bytes;
     p_payload=src.p_payload;
     p_status=src.p_status;
   endfunction
@@ -250,11 +252,12 @@ class spi_nor_sfdp_io_cmd extends spi_service_item;
     if(!$cast(other,rhs) || other==null) return 0;
     return p_mode===other.p_mode && p_opcode===other.p_opcode &&
            p_address===other.p_address && p_mode_pattern===other.p_mode_pattern &&
+           p_address_bytes===other.p_address_bytes &&
            p_payload===other.p_payload && p_status===other.p_status &&
            super.do_compare(rhs,comparer);
   endfunction
   virtual task execute(virtual spi_if bus);
-    bus.nor_sfdp_io_read(p_mode,p_opcode,p_address,p_mode_pattern,p_payload,p_status);
+    bus.nor_sfdp_io_read(p_mode,p_opcode,p_address,p_mode_pattern,p_payload,p_status,p_address_bytes);
     status=p_status;
   endtask
 endclass

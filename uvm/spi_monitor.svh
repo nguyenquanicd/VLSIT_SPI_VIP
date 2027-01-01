@@ -301,7 +301,7 @@ class spi_monitor extends uvm_monitor;
       frame.nor_identity_length=identity_layout.result_bytes;
       return;
     end
-    if(auto_quad) begin
+    if(auto_quad && !sfdp_io.lanes) begin
       if((!frame.qpi && op===8'h38) || (frame.qpi && op inside {8'hff,8'hc0,8'h0b,8'h0c})) begin
         finish_qpi(op);
         return;
@@ -326,11 +326,12 @@ class spi_monitor extends uvm_monitor;
       frame.nor_address={8'b0,frame.words[1][7:0],frame.words[2][7:0],
                          frame.words[3][7:0],frame.words[4][7:0]};
       frame.nor_address_valid=!$isunknown(frame.nor_address);
-    end else if(op inside {8'h03,8'h0b,8'h6b,8'h02,8'h32,cfg.monitor_erase}) begin
-      if(frame.words.size()<=address_count || dummy) begin
+    end else if(sfdp_io.lanes || op inside {8'h03,8'h0b,8'h6b,8'h02,8'h32,cfg.monitor_erase}) begin
+      if(frame.words.size()<=address_count || dummy || (sfdp_io.lanes && (position || mode_clocks_left))) begin
         frame.malformed=1; frame.reason="Incomplete NOR header"; return;
       end
-      frame.nor_address=frame.qpi?0:(observed_bank.exists(device)?observed_bank[device]:8'hxx);
+      if(sfdp_io.lanes && !cfg.monitor_bank_read) frame.nor_address=0;
+      else frame.nor_address=frame.qpi?0:(observed_bank.exists(device)?observed_bank[device]:8'hxx);
       for(int i=1;i<=address_count;i++)
         frame.nor_address=(frame.nor_address<<8)|frame.words[i][7:0];
       frame.nor_address_valid=!$isunknown(frame.nor_address);
@@ -562,7 +563,7 @@ class spi_monitor extends uvm_monitor;
           width=2;
       end
       if(frame.qpi) width=4;
-      else if(auto_quad && byte_index) begin
+      else if(auto_quad && byte_index && !sfdp_io.lanes) begin
         int unsigned data_width;
         data_width=spi_service_types::nor_mode_lanes(frame.words[0][7:0],0);
         if(data_width) width=data_width;
@@ -605,13 +606,15 @@ class spi_monitor extends uvm_monitor;
       end
       if(auto_nor && !frame.qpi && cfg.monitor_dedicated_4byte && byte_index==1 &&
          cfg.monitor_dedicated_opcode(frame.selected_device,frame.words[0][7:0])) address_count=4;
-      if(auto_nor && cfg.monitor_dedicated_4byte && !frame.qpi && byte_index==1 &&
-         spi_service_types::nor_sfdp_io_opcode(frame.words[0][7:0])) begin
+      if(auto_nor && !frame.qpi && !frame.opcode_omitted && byte_index==1 &&
+         ((cfg.monitor_dedicated_4byte && spi_service_types::nor_sfdp_io_opcode(frame.words[0][7:0])) ||
+          (cfg.monitor_bfpt_io && spi_service_types::nor_bfpt_io_opcode(frame.words[0][7:0])))) begin
         bit [39:0] key;
         key={frame.selected_device,frame.words[0][7:0]};
         if(cfg.monitor_io_timing.exists(key)) sfdp_io=cfg.monitor_io_timing[key];
-        else if(cfg.monitor_4bait_timing.exists(frame.selected_device) ||
-                frame.words[0][7:0] inside {8'hbc,8'hec}) begin
+        else if(spi_service_types::nor_sfdp_io_opcode(frame.words[0][7:0]) &&
+                (cfg.monitor_4bait_timing.exists(frame.selected_device) ||
+                 frame.words[0][7:0] inside {8'hbc,8'hec})) begin
           frame.malformed=1; frame.reason="SFDP read timing is unavailable";
         end
       end
@@ -628,7 +631,8 @@ class spi_monitor extends uvm_monitor;
         skip_trailing=!layout.clock_mode[0];
         dummy=16;
       end
-      if(auto_quad && byte_index==5 && spi_service_types::nor_mode_lanes(frame.words[0][7:0],frame.qpi)) begin
+      if(auto_quad && !sfdp_io.lanes && byte_index==5 &&
+         spi_service_types::nor_mode_lanes(frame.words[0][7:0],frame.qpi)) begin
         skip_trailing=!layout.clock_mode[0];
         dummy=frame.qpi?spi_service_types::qpi_dummy_edges(qpi_parameter[frame.selected_device],1):
                         spi_service_types::quad_io_dummy_edges(frame.words[0][7:0]);
