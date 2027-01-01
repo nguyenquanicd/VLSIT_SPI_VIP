@@ -71,8 +71,8 @@ typedef struct packed {
 } nor_qer_t;
 
 typedef struct packed {
-  bit enter_direct,enter_wren,enter_bar,enter_ear;
-  bit exit_direct,exit_wren,exit_bar,exit_ear;
+  bit enter_direct,enter_wren,enter_bar,enter_ear,enter_nvcr;
+  bit exit_direct,exit_wren,exit_bar,exit_ear,exit_nvcr;
 } nor_address_switch_t;
 
 function automatic nor_qer_t nor_qer_layout(input bit [2:0] encoding);
@@ -352,7 +352,8 @@ class nor_geometry;
     if(words>=15) qer=nor_qer_layout(image[basic+58][6:4]);
     if(words>=16) begin
       address_switch='{image[basic+63][0],image[basic+63][1],image[basic+63][3],image[basic+63][2],
-                       image[basic+61][6],image[basic+61][7],image[basic+62][1],image[basic+62][0]};
+                       image[basic+63][4],image[basic+61][6],image[basic+61][7],image[basic+62][1],
+                       image[basic+62][0],image[basic+62][2]};
     end
     if(!page_bytes || page_bytes>capacity) return 0;
     for(int i=0;i<4;i++) begin

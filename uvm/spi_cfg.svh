@@ -20,9 +20,16 @@ class spi_cfg extends uvm_object;
   // Automatic decoding is used only when no explicit plan is installed.
   bit monitor_nor,monitor_four_byte,monitor_dedicated_4byte,monitor_bfpt_io;
   spi_service_types::nor_geometry monitor_bfpt_address[int unsigned];
-  function void set_sfdp_address_mode(input int unsigned device,input spi_service_types::nor_geometry map);
+  bit monitor_nvcr_four_byte_value[int unsigned],monitor_nvcr_apply_on_reset[int unsigned];
+  function void set_sfdp_address_mode(input int unsigned device,input spi_service_types::nor_geometry map,
+      input bit four_byte_value=1,apply_on_reset=1);
     monitor_bfpt_address.delete(device);
-    if(map!=null) monitor_bfpt_address[device]=map;
+    monitor_nvcr_four_byte_value.delete(device); monitor_nvcr_apply_on_reset.delete(device);
+    if(map!=null) begin
+      monitor_bfpt_address[device]=map;
+      monitor_nvcr_four_byte_value[device]=four_byte_value;
+      monitor_nvcr_apply_on_reset[device]=apply_on_reset;
+    end
   endfunction
   spi_service_types::nor_qer_t monitor_bfpt_qer[int unsigned];
   function void set_sfdp_qer(input int unsigned device,input spi_service_types::nor_geometry map);

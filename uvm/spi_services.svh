@@ -334,6 +334,34 @@ class spi_nor_sfdp_ear_cmd extends spi_service_item;
 endclass
 typedef spi_service_seq #(spi_nor_sfdp_ear_cmd) spi_nor_sfdp_ear_seq;
 
+class spi_nor_sfdp_nvcr_cmd extends spi_service_item;
+  bit [1:0] p_mode;
+  bit p_write,p_four_byte=1,p_four_byte_value=1,p_apply_on_reset=1,p_adopt_reset_width;
+  int unsigned p_polls=65536;
+  logic [15:0] p_observed;
+  `uvm_object_utils_begin(spi_nor_sfdp_nvcr_cmd)
+    `uvm_field_int(p_mode,UVM_DEFAULT)
+    `uvm_field_int(p_write,UVM_DEFAULT)
+    `uvm_field_int(p_four_byte,UVM_DEFAULT)
+    `uvm_field_int(p_four_byte_value,UVM_DEFAULT)
+    `uvm_field_int(p_apply_on_reset,UVM_DEFAULT)
+    `uvm_field_int(p_adopt_reset_width,UVM_DEFAULT)
+    `uvm_field_int(p_polls,UVM_DEFAULT)
+    `uvm_field_int(p_observed,UVM_DEFAULT)
+  `uvm_object_utils_end
+  function new(string name="spi_nor_sfdp_nvcr_cmd"); super.new(name); endfunction
+  virtual task execute(virtual spi_if bus);
+    int rc;
+    if(p_write)
+      bus.nor_set_sfdp_nvcr_address_mode(p_mode,p_four_byte,p_polls,p_observed,rc,
+                                        p_four_byte_value,p_apply_on_reset);
+    else
+      bus.nor_read_sfdp_nvcr(p_mode,p_polls,p_observed,rc,p_adopt_reset_width,p_four_byte_value);
+    status=rc;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_sfdp_nvcr_cmd) spi_nor_sfdp_nvcr_seq;
+
 class spi_nor_launch_cmd extends spi_service_item;
   `uvm_object_utils(spi_nor_launch_cmd)
   bit [1:0] p_mode; // input

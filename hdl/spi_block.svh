@@ -624,6 +624,57 @@ task automatic nor_set_sfdp_ear(input bit [1:0] mode,input logic [7:0] segment,
   if(observed!==segment) status=4;
 endtask
 
+task automatic nor_read_sfdp_nvcr(input bit [1:0] mode,input int unsigned polls,
+    output logic [15:0] observed,output int status,
+    input bit adopt_reset_width=0,four_byte_value=1);
+  spi_service_types::nor_geometry map;
+  logic [7:0] payload[$];
+  int unsigned device,epoch;
+  observed='x; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || !polls || qpi_enabled.exists(device) ||
+     quad_io_next.exists(device)) return;
+  map=get_device_geometry(device);
+  if(map==null || map.address_mode!=1 || !(map.address_switch.enter_nvcr || map.address_switch.exit_nvcr)) return;
+  nor_wait(mode,polls,status); if(status) return;
+  payload='{0,0};
+  nor_frame(mode,'{8'hb5},1,1,0,payload,status); if(status) return;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  observed={payload[1],payload[0]};
+  if($isunknown(observed)) begin status=4; return; end
+  if(adopt_reset_width) sfdp_four_byte_mode[device]=(observed[0]==four_byte_value);
+endtask
+
+task automatic nor_set_sfdp_nvcr_address_mode(input bit [1:0] mode,input bit four_byte,
+    input int unsigned polls,output logic [15:0] observed,output int status,
+    input bit four_byte_value=1,apply_on_reset=1);
+  spi_service_types::nor_geometry map;
+  logic [15:0] requested;
+  logic [7:0] payload[$],empty[$];
+  int unsigned device,epoch;
+  observed='x; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  map=get_device_geometry(device);
+  if(map==null || !(four_byte?map.address_switch.enter_nvcr:map.address_switch.exit_nvcr)) return;
+  nor_read_sfdp_nvcr(mode,polls,observed,status); if(status) return;
+  requested=observed;
+  requested[0]=four_byte ? four_byte_value : !four_byte_value;
+  if(observed===requested && apply_on_reset) return;
+  observed='x;
+  nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+  payload='{0};
+  nor_frame(mode,'{8'h05},1,1,0,payload,status); if(status) return;
+  if(payload[0][1:0]!==2'b10) begin status=4; return; end
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  if(!apply_on_reset) sfdp_four_byte_mode.delete(device);
+  payload='{requested[7:0],requested[15:8]};
+  nor_frame(mode,'{8'hb1},0,1,0,payload,status); if(status) return;
+  nor_read_sfdp_nvcr(mode,polls,observed,status); if(status) return;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  if(observed!==requested) begin status=4; return; end
+  if(!apply_on_reset) sfdp_four_byte_mode[device]=four_byte;
+endtask
+
 // Execute one dedicated-address read, page program or block erase.
 task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcode,
     input logic [31:0] address,input int unsigned page_bytes,polls,

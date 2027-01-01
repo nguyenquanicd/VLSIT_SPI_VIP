@@ -165,7 +165,10 @@ class spi_monitor extends uvm_monitor;
       partial=active_items[0]; partial.aborted_by_reset=reset; partial.malformed=!reset; partial.reason=reason;
       publish(partial);
     end
+    foreach(nvcr_write_pending_readback[device]) observed_nvcr_width.delete(device);
     flush_decoder();
+    if(reset) foreach(observed_nvcr_width[device])
+      if(cfg.monitor_bfpt_address.exists(device)) observed_four_byte[device]=observed_nvcr_width[device];
   endfunction
   function new(string name,uvm_component parent);
     super.new(name,parent); transfers=new("transfers",this);
@@ -213,6 +216,7 @@ class spi_monitor extends uvm_monitor;
   logic [7:0] observed_bank[int unsigned];
   bit observed_four_byte[int unsigned],nor_reset_armed[int unsigned];
   bit observed_address_wel[int unsigned];
+  bit observed_nvcr_width[int unsigned],nvcr_write_pending_readback[int unsigned];
   realtime nor_reset_ready_at[int unsigned];
   bit auto_nor,auto_quad,auto_identity;
   spi_service_types::nor_id_layout_t identity_layout;
@@ -251,6 +255,11 @@ class spi_monitor extends uvm_monitor;
       observed_four_byte[device]=cfg.monitor_nor_reset_four_byte[device];
       if(cfg.monitor_bfpt_address.exists(device) && cfg.monitor_bfpt_address[device].address_mode!=1)
         observed_four_byte[device]=(cfg.monitor_bfpt_address[device].address_mode==2);
+      else if(cfg.monitor_bfpt_address.exists(device) && observed_nvcr_width.exists(device) &&
+              !nvcr_write_pending_readback.exists(device))
+        observed_four_byte[device]=observed_nvcr_width[device];
+      if(nvcr_write_pending_readback.exists(device)) observed_nvcr_width.delete(device);
+      nvcr_write_pending_readback.delete(device);
       observed_bank[device]=0;
       observed_address_wel.delete(device);
       observed_qe.delete(device);
@@ -311,6 +320,28 @@ class spi_monitor extends uvm_monitor;
           frame.malformed=1; frame.reason="Unqualified extended address register write";
         end
         observed_address_wel.delete(device);
+      end
+      8'hb1,8'hb5: if(map.address_mode==1 && (map.address_switch.enter_nvcr || map.address_switch.exit_nvcr)) begin
+        if(op==8'hb1) begin
+          if(frame.words.size()!=3 || $isunknown({frame.words[1][7:0],frame.words[2][7:0]}) ||
+             !observed_address_wel.exists(device) || !observed_address_wel[device]) begin
+            frame.malformed=1; frame.reason="Unqualified NVCR write";
+          end else begin
+            requested=(frame.words[1][0]==cfg.monitor_nvcr_four_byte_value[device]);
+            if(!(requested?map.address_switch.enter_nvcr:map.address_switch.exit_nvcr)) begin
+              frame.malformed=1; frame.reason="Unsupported NVCR address mode change";
+            end else nvcr_write_pending_readback[device]=1;
+          end
+          observed_address_wel.delete(device);
+        end else if(frame.returned.size()<3 || $isunknown({frame.returned[1][7:0],frame.returned[2][7:0]})) begin
+          frame.malformed=1; frame.reason="Incomplete or unknown NVCR read";
+        end else begin
+          requested=(frame.returned[1][0]==cfg.monitor_nvcr_four_byte_value[device]);
+          observed_nvcr_width[device]=requested;
+          if(nvcr_write_pending_readback.exists(device) && !cfg.monitor_nvcr_apply_on_reset[device])
+            observed_four_byte[device]=requested;
+          nvcr_write_pending_readback.delete(device);
+        end
       end
       default: observed_address_wel.delete(device);
     endcase
@@ -493,6 +524,7 @@ class spi_monitor extends uvm_monitor;
   function void flush_decoder();
     observed_bank.delete(); observed_four_byte.delete(); observed_qe.delete();
     observed_address_wel.delete();
+    nvcr_write_pending_readback.delete();
     nor_reset_armed.delete(); nor_reset_ready_at.delete();
     quad_next.delete(); quad_wrap.delete();
     qpi_devices.delete(); qpi_parameter.delete(); qpi_wrap.delete();
