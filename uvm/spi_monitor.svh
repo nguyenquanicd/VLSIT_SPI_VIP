@@ -295,6 +295,23 @@ class spi_monitor extends uvm_monitor;
           end
         end else begin frame.malformed=1; frame.reason="Incomplete BFPT bank register"; end
       end
+      8'hc8: if(map.address_switch.enter_ear || map.address_switch.exit_ear) begin
+        if(frame.returned.size()>=2 && !$isunknown(frame.returned[1][7:0]))
+          observed_bank[device]=frame.returned[1][7:0];
+        else begin
+          observed_bank.delete(device);
+          frame.malformed=1; frame.reason="Incomplete extended address register read";
+        end
+      end
+      8'hc5: if(map.address_switch.enter_ear || map.address_switch.exit_ear) begin
+        observed_bank.delete(device);
+        if(frame.words.size()!=2 || $isunknown(frame.words[1][7:0]) ||
+           !observed_address_wel.exists(device) || !observed_address_wel[device] ||
+           (!map.address_switch.enter_ear && frame.words[1][7:0]!==8'h00)) begin
+          frame.malformed=1; frame.reason="Unqualified extended address register write";
+        end
+        observed_address_wel.delete(device);
+      end
       default: observed_address_wel.delete(device);
     endcase
   endfunction
@@ -394,13 +411,18 @@ class spi_monitor extends uvm_monitor;
                          frame.words[3][7:0],frame.words[4][7:0]};
       frame.nor_address_valid=!$isunknown(frame.nor_address);
     end else if(sfdp_io.lanes || op inside {8'h03,8'h0b,8'h6b,8'h02,8'h32,cfg.monitor_erase}) begin
+      bit register_banked;
       if(frame.words.size()<=address_count || dummy || (sfdp_io.lanes && (position || mode_clocks_left))) begin
         frame.malformed=1; frame.reason="Incomplete NOR header"; return;
       end
-      if(cfg.monitor_bfpt_address.exists(device) && address_count==4 &&
-         (cfg.monitor_bfpt_address[device].address_switch.enter_bar ||
-          cfg.monitor_bfpt_address[device].address_switch.exit_bar)) frame.nor_address=0;
-      else if(sfdp_io.lanes && !cfg.monitor_bank_read && !observed_bank.exists(device)) frame.nor_address=0;
+      if(cfg.monitor_bfpt_address.exists(device)) begin
+        spi_service_types::nor_address_switch_t methods;
+        methods=cfg.monitor_bfpt_address[device].address_switch;
+        register_banked=methods.enter_bar || methods.exit_bar || methods.enter_ear || methods.exit_ear;
+      end
+      if(address_count==4 && register_banked) frame.nor_address=0;
+      else if((sfdp_io.lanes || cfg.monitor_bfpt_address.exists(device)) &&
+              !cfg.monitor_bank_read && !register_banked) frame.nor_address=0;
       else frame.nor_address=frame.qpi?0:(observed_bank.exists(device)?observed_bank[device]:8'hxx);
       for(int i=1;i<=address_count;i++)
         frame.nor_address=(frame.nor_address<<8)|frame.words[i][7:0];

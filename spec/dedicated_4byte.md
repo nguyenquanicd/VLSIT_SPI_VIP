@@ -21,7 +21,7 @@ When SFDP geometry is active, an erase must match its corresponding basic-table 
 
 ## BFPT global address mode
 
-After SFDP discovery, call `nor_set_sfdp_address_mode(mode, four_byte, polls, status)` or use `spi_nor_sfdp_address_mode_seq`. For a dual-width device, the requested direction is resolved from BFPT DWORD 16. The service prefers bare `B7h`/`E9h`, then `WREN` plus `B7h`/`E9h`, then bank-register control. The WREN path confirms WEL and ends with `WRDI`. The bank path reads `16h`, updates bit 7 through `17h` while preserving the lower bank bits, and reads back `16h`. The requested width on a fixed-width device succeeds without traffic. A direction without a supported method returns status 1. This service implements opcode and bank-register methods. Extended-address-register and nonvolatile configuration-register mode procedures require separate part profiles.
+After SFDP discovery, call `nor_set_sfdp_address_mode(mode, four_byte, polls, status)` or use `spi_nor_sfdp_address_mode_seq`. For a dual-width device, the requested direction is resolved from BFPT DWORD 16. The service prefers bare `B7h`/`E9h`, then `WREN` plus `B7h`/`E9h`, then bank-register control. The WREN path confirms WEL and ends with `WRDI`. The bank path reads `16h`, updates bit 7 through `17h` while preserving the lower bank bits, and reads back `16h`. The requested width on a fixed-width device succeeds without traffic. A direction without a supported method returns status 1. The nonvolatile configuration-register procedure remains open.
 
 The controller records the requested mode per chip select after a successful sequence. BFPT Dual and Quad reads use that width when `address_bytes=0`. A BAR sequence provides wire readback. `B7h` and `E9h` carry no readback field. Supply an explicit address width to the read service after changing the mode through a raw command. Reset clears the controller's tracked mode.
 
@@ -30,3 +30,11 @@ On a responder, apply SFDP and set `bfpt_address_control=1`. The target checks t
 For passive decoding, enable `monitor_nor` and call `set_sfdp_address_mode(device, geometry)` on the monitor configuration. It follows eligible B7h/E9h commands and BAR writes, including WREN or WEL observations when required, and updates its mode and bank from BAR readback. Dedicated four-byte transactions keep their explicit width.
 
 [JESD216 BFPT DWORD 16 mode capability definitions](https://raw.githubusercontent.com/torvalds/linux/master/drivers/mtd/spi-nor/sfdp.h) · [Linux SPI NOR address mode wire procedures](https://raw.githubusercontent.com/torvalds/linux/master/drivers/mtd/spi-nor/core.c)
+
+## BFPT extended address register
+
+The Extended Address Register (EAR) supplies A[31:24] for a three-byte array command. Use `nor_set_sfdp_ear(mode, segment, polls, observed, status)` or `spi_nor_sfdp_ear_seq` after discovery. Select the desired 16 MiB segment, then send the array command with its three-byte offset. A zero segment returns to the lowest window. Use a global mode command first if the device is in four-byte mode. EAR changes leave the wire address width unchanged.
+
+The controller checks the BFPT capability and capacity, polls BUSY, reads `C8h`, checks WEL after `WREN` and writes `C5h` when the segment needs to change. It issues `WRDI` and confirms the segment with `C8h`. Status 4 reports unavailable or mismatching readback. For the responder, enable `bfpt_address_control` after applying SFDP. The volatile register clears on reset. Three-byte array commands use the segment and four-byte array commands use their full wire address. The passive monitor invalidates its segment observation after a write and recovers it through `C8h` when `set_sfdp_address_mode` is configured. The same segment feeds explicit BFPT Dual/Quad reads that use ordinary address opcodes.
+
+[JESD216F, BFPT DWORD 16 EAR semantics](https://studylib.net/doc/28330215/jedec216f) · [Micron SPI NOR register write procedure](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/6453/MT25QU256ABA1EW7-0SIT%20TR.pdf#page=54)

@@ -315,6 +315,25 @@ class spi_nor_sfdp_address_mode_cmd extends spi_service_item;
 endclass
 typedef spi_service_seq #(spi_nor_sfdp_address_mode_cmd) spi_nor_sfdp_address_mode_seq;
 
+class spi_nor_sfdp_ear_cmd extends spi_service_item;
+  bit [1:0] p_mode;
+  logic [7:0] p_segment,p_observed;
+  int unsigned p_polls=65536;
+  `uvm_object_utils_begin(spi_nor_sfdp_ear_cmd)
+    `uvm_field_int(p_mode,UVM_DEFAULT)
+    `uvm_field_int(p_segment,UVM_DEFAULT)
+    `uvm_field_int(p_observed,UVM_DEFAULT)
+    `uvm_field_int(p_polls,UVM_DEFAULT)
+  `uvm_object_utils_end
+  function new(string name="spi_nor_sfdp_ear_cmd"); super.new(name); endfunction
+  virtual task execute(virtual spi_if bus);
+    int rc;
+    bus.nor_set_sfdp_ear(p_mode,p_segment,p_polls,p_observed,rc);
+    status=rc;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_sfdp_ear_cmd) spi_nor_sfdp_ear_seq;
+
 class spi_nor_launch_cmd extends spi_service_item;
   `uvm_object_utils(spi_nor_launch_cmd)
   bit [1:0] p_mode; // input

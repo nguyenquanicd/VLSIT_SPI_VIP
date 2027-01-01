@@ -587,6 +587,43 @@ task automatic nor_set_sfdp_address_mode(input bit [1:0] mode,input bit four_byt
   sfdp_four_byte_mode[device]=four_byte;
 endtask
 
+// Set A[31:24] for an ordinary three-byte array command through the volatile EAR.
+task automatic nor_set_sfdp_ear(input bit [1:0] mode,input logic [7:0] segment,
+    input int unsigned polls,output logic [7:0] observed,output int status);
+  spi_service_types::nor_geometry map;
+  logic [7:0] payload[$],empty[$];
+  int unsigned device,epoch;
+  observed='x; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || !polls || $isunknown(segment) ||
+     qpi_enabled.exists(device) || quad_io_next.exists(device)) return;
+  map=get_device_geometry(device);
+  if(map==null || map.address_mode==2 || (64'(segment)<<24)>=map.capacity ||
+     !(map.address_switch.enter_ear || (map.address_switch.exit_ear && segment==0))) return;
+  if(sfdp_four_byte_mode.exists(device) && sfdp_four_byte_mode[device]) return;
+  nor_wait(mode,polls,status); if(status) return;
+  payload='{0};
+  nor_frame(mode,'{8'hc8},1,1,0,payload,status); if(status) return;
+  observed=payload[0];
+  if($isunknown(observed)) begin status=4; return; end
+  if(observed===segment) return;
+  observed='x;
+  nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+  payload='{0};
+  nor_frame(mode,'{8'h05},1,1,0,payload,status); if(status) return;
+  if(payload[0][1]!==1'b1) begin status=4; return; end
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  payload='{segment};
+  nor_frame(mode,'{8'hc5},0,1,0,payload,status);
+  if(status) return;
+  nor_frame(mode,'{8'h04},0,1,0,empty,status); if(status) return;
+  payload='{0};
+  nor_frame(mode,'{8'hc8},1,1,0,payload,status); if(status) return;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  observed=payload[0];
+  if(observed!==segment) status=4;
+endtask
+
 // Execute one dedicated-address read, page program or block erase.
 task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcode,
     input logic [31:0] address,input int unsigned page_bytes,polls,

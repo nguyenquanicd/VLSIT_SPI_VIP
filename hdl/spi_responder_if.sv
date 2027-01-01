@@ -170,6 +170,7 @@ interface spi_responder_if  (
     return {q.data[1][7:0],q.data[2][7:0],q.data[3][7:0]};
   endfunction
   function automatic longint unsigned bank_base(input int unsigned n);
+    if(bfpt_ear_enabled()) return n==3 ? longint'(current_bank)<<24 : 0;
     if(bfpt_bar_enabled()) return n==3 ? longint'(current_bank[6:0])<<24 : 0;
     if(!bank_enabled || !(n inside {3,4})) return 0;
     return longint'(current_bank)<<(8*n);
@@ -178,6 +179,11 @@ interface spi_responder_if  (
   function automatic bit bfpt_bar_enabled();
     return bfpt_address_control && geometry!=null && geometry.address_mode==1 &&
            (geometry.address_switch.enter_bar || geometry.address_switch.exit_bar);
+  endfunction
+
+  function automatic bit bfpt_ear_enabled();
+    return bfpt_address_control && geometry!=null && geometry.address_mode!=2 &&
+           (geometry.address_switch.enter_ear || geometry.address_switch.exit_ear);
   endfunction
   bit protected_sector[longint unsigned];
   bit program_error,erase_error;
@@ -561,6 +567,7 @@ interface spi_responder_if  (
     if(protection_enabled && tr.data[0][7:0]==protection_read_op) return protection_value;
     if(bfpt_bar_enabled() && !frame_qpi && tr.data[0][7:0]===8'h16)
       return {four_byte,current_bank[6:0]};
+    if(bfpt_ear_enabled() && !frame_qpi && tr.data[0][7:0]===8'hc8) return current_bank;
     if(bank_enabled && tr.data[0][7:0]==bank_read_opcode) return current_bank;
     if(depth_opcode && tr.data[0][7:0]==depth_opcode)
       return phase_no==1?parked.size()+int'(pending_array):launch_count;
@@ -680,6 +687,17 @@ interface spi_responder_if  (
       else begin
         current_bank={1'b0,tr.data[1][6:0]};
         four_byte=tr.data[1][7];
+      end
+      return;
+    end
+    if(bfpt_ear_enabled() && !tr.opcode_omitted && op inside {8'hc5,8'hc8}) begin
+      if(op==8'hc8) return;
+      if(frame_qpi || frame_partial || tr.data.size()!=2 || frame_busy || suspended || !write_enabled ||
+         $isunknown(tr.data[1][7:0]) || (64'(tr.data[1][7:0])<<24)>=capacity_bytes ||
+         !(geometry.address_switch.enter_ear || tr.data[1][7:0]===8'h00)) tr.code[9]=1;
+      else begin
+        current_bank=tr.data[1][7:0];
+        write_enabled=0;
       end
       return;
     end
@@ -1121,6 +1139,7 @@ interface spi_responder_if  (
               if(bfpt_status_read(q.data[0][7:0]) ||
                  (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h05,8'h35})) turnaround=1;
               if(bfpt_bar_enabled() && q.data[0][7:0]===8'h16) turnaround=1;
+              if(bfpt_ear_enabled() && q.data[0][7:0]===8'hc8) turnaround=1;
               dummy_edges=(decode_op inside {8'h0b,8'h6b,8'h5a} ||
                            (dedicated && decode_op===8'h3b))?16:0;
               if(sfdp_io) dummy_edges=2*io_timing.wait_clocks;
@@ -1224,7 +1243,8 @@ interface spi_responder_if  (
                (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h31,8'h50}))) dq_oe=0;
             if(phase_no && bfpt_address_control &&
                (q.data[0][7:0] inside {8'hb7,8'he9} ||
-                (bfpt_bar_enabled() && q.data[0][7:0]===8'h17))) dq_oe=0;
+                (bfpt_bar_enabled() && q.data[0][7:0]===8'h17) ||
+                (bfpt_ear_enabled() && q.data[0][7:0]===8'hc5))) dq_oe=0;
             if(nor_reset_enabled && (frame_reset_busy || !phase_no ||
                (q.data[0][7:0] inside {8'h66,8'h99}))) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
@@ -1254,12 +1274,15 @@ interface spi_responder_if  (
     if(running) $fatal(1,"Responder already active");
     if(bfpt_address_control) begin
       if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}) || geometry==null ||
-         (bfpt_bar_enabled() && bank_enabled)) $fatal(1,"Invalid BFPT address mode profile");
+         ((bfpt_bar_enabled() || bfpt_ear_enabled()) && bank_enabled))
+        $fatal(1,"Invalid BFPT address mode profile");
       if(nor_reset_opcode_conflict(8'hb7) || nor_reset_opcode_conflict(8'he9) ||
-         (bfpt_bar_enabled() && (nor_reset_opcode_conflict(8'h16) || nor_reset_opcode_conflict(8'h17))))
+         (bfpt_bar_enabled() && (nor_reset_opcode_conflict(8'h16) || nor_reset_opcode_conflict(8'h17))) ||
+         (bfpt_ear_enabled() && (nor_reset_opcode_conflict(8'hc5) || nor_reset_opcode_conflict(8'hc8))))
         $fatal(1,"BFPT address mode opcode conflict");
       foreach(aliases[op])
-        if(aliases[op] inside {8'hb7,8'he9} || (bfpt_bar_enabled() && aliases[op] inside {8'h16,8'h17}))
+        if(aliases[op] inside {8'hb7,8'he9} || (bfpt_bar_enabled() && aliases[op] inside {8'h16,8'h17}) ||
+           (bfpt_ear_enabled() && aliases[op] inside {8'hc5,8'hc8}))
           $fatal(1,"BFPT address mode opcodes cannot be alias targets");
     end
     if(bfpt_qer_enabled) begin
