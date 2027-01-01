@@ -77,3 +77,7 @@ See [Combine SPI byte phases and arbitrary words under a single selection](mixed
 ## Trailing word-stream dummy edges
 
 See [Emit released trailing SPI clock edges before chip deselection](trailing_dummy.md). Runtime qualification remains NOT_RUN.
+
+## Stack-aware NOR resume
+
+See [Resume selected levels of a NOR operation stack](resume_levels.md). Runtime qualification remains NOT_RUN.

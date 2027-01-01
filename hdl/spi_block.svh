@@ -248,6 +248,41 @@ task automatic nor_control(input bit [1:0] mode,action,
 endtask
 
 
+// Retire only the requested foreground levels, checking each restored parent.
+task automatic nor_resume_levels(input bit [1:0] mode,input byte unsigned resume_op,depth_op,flag_op,
+    input int unsigned levels,polls,output int unsigned completed,remaining_depth,
+    output logic [7:0] flags,output int status);
+  logic [7:0] depth_bytes[$],flag_bytes[$],empty[$],initial_count;
+  int unsigned initial_depth;
+  completed=0; remaining_depth=0; flags='x; status=1;
+  if($isunknown({levels,polls}) || !levels || levels>255 || !polls ||
+     !resume_op || !depth_op || !flag_op ||
+     resume_op==depth_op || resume_op==flag_op || depth_op==flag_op ||
+     resume_op==8'h05 || depth_op==8'h05 || flag_op==8'h05) return;
+  depth_bytes='{0,0}; flag_bytes='{0};
+  for(int step=0;step<=levels;step++) begin
+    nor_frame(mode,'{depth_op},1,1,0,depth_bytes,status); if(status) return;
+    nor_frame(mode,'{flag_op},1,1,0,flag_bytes,status); if(status) return;
+    flags=flag_bytes[0];
+    if($isunknown({flags,depth_bytes[0],depth_bytes[1]})) begin status=4; return; end
+    if(flags[5:4]!=0) begin status=5; return; end
+    if(!flags[7] || (depth_bytes[0]!=0 ? !(flags[6]^flags[2]) : (flags[6] || flags[2]))) begin
+      status=6; return;
+    end
+    if(step==0) begin
+      initial_depth=depth_bytes[0]; initial_count=depth_bytes[1];
+      remaining_depth=initial_depth;
+      if(levels>initial_depth) begin status=6; return; end
+    end else if(depth_bytes[0]!=initial_depth-step || depth_bytes[1]!=initial_count) begin
+      status=6; return;
+    end
+    remaining_depth=depth_bytes[0]; completed=step;
+    if(step==levels) return;
+    nor_frame(mode,'{resume_op},0,1,0,empty,status); if(status) return;
+    nor_wait(mode,polls,status); if(status) return;
+  end
+endtask
+
 // Depth is a profile-specific register. Never resume a parent implicitly.
 task automatic nor_nested(input bit [1:0] mode,input bit four_byte,
     input bit [31:0] address,input bit erase_en,quad,input int unsigned unit_bytes,

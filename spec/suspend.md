@@ -52,3 +52,7 @@ See [suspended parents, bank isolation and nested writes](nesting.md).
 ## NOR protection
 
 See [register-controlled protection](protection.md) for absolute and complemented regions, masked writes and freeze behavior.
+
+## Stack-aware NOR resume
+
+See [Resume selected levels of a NOR operation stack](resume_levels.md). Runtime qualification remains NOT_RUN.

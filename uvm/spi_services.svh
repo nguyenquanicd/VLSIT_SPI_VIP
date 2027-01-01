@@ -292,6 +292,9 @@ class spi_nor_control_cmd extends spi_service_item;
   byte unsigned p_pause_op; // input
   byte unsigned p_resume_op; // input
   byte unsigned p_flag_op; // input
+  byte unsigned p_depth_op; // input
+  int unsigned p_resume_levels=0; // input
+  int unsigned p_completed_levels,p_remaining_depth; // outputs
   int unsigned p_polls; // input
   logic [7:0] p_flags; // output
   int p_status; // output
@@ -307,6 +310,10 @@ class spi_nor_control_cmd extends spi_service_item;
     p_pause_op=src.p_pause_op;
     p_resume_op=src.p_resume_op;
     p_flag_op=src.p_flag_op;
+    p_depth_op=src.p_depth_op;
+    p_resume_levels=src.p_resume_levels;
+    p_completed_levels=src.p_completed_levels;
+    p_remaining_depth=src.p_remaining_depth;
     p_polls=src.p_polls;
     p_flags=src.p_flags;
     p_status=src.p_status;
@@ -318,21 +325,21 @@ class spi_nor_control_cmd extends spi_service_item;
     if(p_action!==other.p_action) return 0;
     if(p_pause_op!==other.p_pause_op) return 0;
     if(p_resume_op!==other.p_resume_op) return 0;
-    if(p_flag_op!==other.p_flag_op) return 0;
+    if(p_flag_op!==other.p_flag_op || p_depth_op!==other.p_depth_op ||
+       p_resume_levels!==other.p_resume_levels || p_completed_levels!==other.p_completed_levels ||
+       p_remaining_depth!==other.p_remaining_depth) return 0;
     if(p_polls!==other.p_polls) return 0;
     if(p_flags!==other.p_flags) return 0;
     if(p_status!==other.p_status) return 0;
     return super.do_compare(rhs,comparer);
   endfunction
   virtual task execute(virtual spi_if bus);
-    bus.nor_control(p_mode,
-      p_action,
-      p_pause_op,
-      p_resume_op,
-      p_flag_op,
-      p_polls,
-      p_flags,
-      p_status);
+    p_completed_levels=0; p_remaining_depth=0;
+    if(p_resume_levels)
+      bus.nor_resume_levels(p_mode,p_resume_op,p_depth_op,p_flag_op,p_resume_levels,p_polls,
+                            p_completed_levels,p_remaining_depth,p_flags,p_status);
+    else
+      bus.nor_control(p_mode,p_action,p_pause_op,p_resume_op,p_flag_op,p_polls,p_flags,p_status);
     status=p_status;
   endtask
 endclass
