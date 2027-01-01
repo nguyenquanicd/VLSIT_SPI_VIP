@@ -18,3 +18,15 @@ Use `nor_4byte_transfer` or `spi_nor_4byte_seq`. For reads, size the payload que
 When SFDP geometry is active, an erase must match its corresponding basic-table erase type and region. Use [SFDP 4BAIT](sfdp_4bait.md) to discover supported commands and plan erases using the device's advertised opcodes. For the passive monitor set `monitor_nor` and `monitor_dedicated_4byte` and leave the explicit phase plan empty. It records the full wire address in `nor_address` without adding a bank offset.
 
 [Winbond W25Q256JV datasheet, instruction set and dedicated four-byte commands](https://www.mouser.com/catalog/specsheets/Winbond%20Electronics%20Corporation_08-25-2025_W25Q256JV.pdf)
+
+## BFPT global address mode
+
+After SFDP discovery, call `nor_set_sfdp_address_mode(mode, four_byte, polls, status)` or use `spi_nor_sfdp_address_mode_seq`. For a dual-width device, the requested direction is resolved from BFPT DWORD 16. The service prefers bare `B7h`/`E9h`, then `WREN` plus `B7h`/`E9h`, then bank-register control. The WREN path confirms WEL and ends with `WRDI`. The bank path reads `16h`, updates bit 7 through `17h` while preserving the lower bank bits, and reads back `16h`. The requested width on a fixed-width device succeeds without traffic. A direction without a supported method returns status 1. This service implements opcode and bank-register methods. Extended-address-register and nonvolatile configuration-register mode procedures require separate part profiles.
+
+The controller records the requested mode per chip select after a successful sequence. BFPT Dual and Quad reads use that width when `address_bytes=0`. A BAR sequence provides wire readback. `B7h` and `E9h` carry no readback field. Supply an explicit address width to the read service after changing the mode through a raw command. Reset clears the controller's tracked mode.
+
+On a responder, apply SFDP and set `bfpt_address_control=1`. The target checks the advertised direction, exact frame length, busy state and WEL requirement. With BAR support, three-byte accesses use BAR bits 6:0 as the upper bank bits. Four-byte accesses use a full address. Use this BAR profile without a separately configured generic bank register on the same responder. Hardware reset returns a dual-width target to three-byte mode. A configured software reset uses its normal reset width.
+
+For passive decoding, enable `monitor_nor` and call `set_sfdp_address_mode(device, geometry)` on the monitor configuration. It follows eligible B7h/E9h commands and BAR writes, including WREN or WEL observations when required, and updates its mode and bank from BAR readback. Dedicated four-byte transactions keep their explicit width.
+
+[JESD216 BFPT DWORD 16 mode capability definitions](https://raw.githubusercontent.com/torvalds/linux/master/drivers/mtd/spi-nor/sfdp.h) · [Linux SPI NOR address mode wire procedures](https://raw.githubusercontent.com/torvalds/linux/master/drivers/mtd/spi-nor/core.c)

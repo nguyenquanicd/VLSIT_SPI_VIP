@@ -70,6 +70,11 @@ typedef struct packed {
   bit qe_in_sr1,clear_sr2_on_short_write;
 } nor_qer_t;
 
+typedef struct packed {
+  bit enter_direct,enter_wren,enter_bar;
+  bit exit_direct,exit_wren,exit_bar;
+} nor_address_switch_t;
+
 function automatic nor_qer_t nor_qer_layout(input bit [2:0] encoding);
   case(encoding)
     0: return '{1,8'h00,8'h00,8'h00,8'h00,2'd0,0,0};
@@ -240,6 +245,7 @@ class nor_geometry;
   int unsigned four_byte_sizes[byte unsigned];
   nor_io_t io_timing[byte unsigned];
   nor_qer_t qer;
+  nor_address_switch_t address_switch;
   bit [1:0] address_mode;
   longint unsigned capacity;
   byte unsigned opcode[4],map_id;
@@ -344,6 +350,10 @@ class nor_geometry;
       io_timing[8'heb]='{4,int'(image[basic+8][7:5]),int'(image[basic+8][4:0])};
     if(words>=11) page_bytes=1<<image[basic+40][7:4];
     if(words>=15) qer=nor_qer_layout(image[basic+58][6:4]);
+    if(words>=16) begin
+      address_switch='{image[basic+63][0],image[basic+63][1],image[basic+63][3],
+                       image[basic+61][6],image[basic+61][7],image[basic+62][1]};
+    end
     if(!page_bytes || page_bytes>capacity) return 0;
     for(int i=0;i<4;i++) begin
       int unsigned exponent;

@@ -212,6 +212,7 @@ class spi_monitor extends uvm_monitor;
   int unsigned dummy;
   logic [7:0] observed_bank[int unsigned];
   bit observed_four_byte[int unsigned],nor_reset_armed[int unsigned];
+  bit observed_address_wel[int unsigned];
   realtime nor_reset_ready_at[int unsigned];
   bit auto_nor,auto_quad,auto_identity;
   spi_service_types::nor_id_layout_t identity_layout;
@@ -231,7 +232,8 @@ class spi_monitor extends uvm_monitor;
     if(frame.nor_reset_ignored) return 1;
     if(frame.opcode_omitted || $isunknown(op)) return 0;
     if(!(op inside {8'h66,8'h99})) begin
-      if(!frame.qpi && !frame.malformed && !position && frame.words.size()==1 &&
+      if(!cfg.monitor_bfpt_address.exists(device) && !frame.qpi && !frame.malformed &&
+         !position && frame.words.size()==1 &&
          (op inside {8'hb7,8'he9})) observed_four_byte[device]=op==8'hb7;
       return 0;
     end
@@ -247,12 +249,54 @@ class spi_monitor extends uvm_monitor;
       frame.nor_reset_sequence=1;
       nor_reset_ready_at[device]=$realtime+cfg.monitor_nor_reset_recovery[device];
       observed_four_byte[device]=cfg.monitor_nor_reset_four_byte[device];
+      if(cfg.monitor_bfpt_address.exists(device) && cfg.monitor_bfpt_address[device].address_mode!=1)
+        observed_four_byte[device]=(cfg.monitor_bfpt_address[device].address_mode==2);
       observed_bank[device]=0;
+      observed_address_wel.delete(device);
       observed_qe.delete(device);
       qpi_devices.delete(device); qpi_parameter.delete(device); qpi_wrap.delete(device);
       quad_next.delete(device); quad_wrap.delete(device);
     end
     return 1;
+  endfunction
+
+  function void observe_bfpt_address_mode(input int unsigned device,input logic [7:0] op);
+    spi_service_types::nor_geometry map;
+    bit direct_command,requires_wren,requested;
+    if(!cfg.monitor_bfpt_address.exists(device) || frame.opcode_omitted || frame.qpi ||
+       frame.malformed || position || $isunknown(op)) return;
+    map=cfg.monitor_bfpt_address[device];
+    case(op)
+      8'h06,8'h04: if(frame.words.size()==1) observed_address_wel[device]=(op==8'h06);
+      8'h05: if(frame.returned.size()>=2 && !$isunknown(frame.returned[1][1]))
+        observed_address_wel[device]=frame.returned[1][1];
+      8'hb7,8'he9: begin
+        requested=(op==8'hb7);
+        direct_command=requested?map.address_switch.enter_direct:map.address_switch.exit_direct;
+        requires_wren=requested?map.address_switch.enter_wren:map.address_switch.exit_wren;
+        if(frame.words.size()!=1 || map.address_mode!=1 ||
+           !(direct_command || (requires_wren && observed_address_wel.exists(device) &&
+                               observed_address_wel[device]))) begin
+          frame.malformed=1; frame.reason="Unqualified BFPT address mode command";
+        end else observed_four_byte[device]=requested;
+      end
+      8'h16,8'h17: if(map.address_mode==1 && (map.address_switch.enter_bar || map.address_switch.exit_bar)) begin
+        logic [7:0] bar;
+        bar='x;
+        if(op==8'h16 && frame.returned.size()>=2) bar=frame.returned[1][7:0];
+        else if(op==8'h17 && frame.words.size()==2) bar=frame.words[1][7:0];
+        if(!$isunknown(bar)) begin
+          if(op==8'h16 || bar[7]==(address_count==4) ||
+             (bar[7]?map.address_switch.enter_bar:map.address_switch.exit_bar)) begin
+            observed_four_byte[device]=bar[7];
+            observed_bank[device]={1'b0,bar[6:0]};
+          end else begin
+            frame.malformed=1; frame.reason="Unsupported BFPT bank register mode change";
+          end
+        end else begin frame.malformed=1; frame.reason="Incomplete BFPT bank register"; end
+      end
+      default: observed_address_wel.delete(device);
+    endcase
   endfunction
 
   function void finish_nor();
@@ -262,6 +306,7 @@ class spi_monitor extends uvm_monitor;
     op=frame.words.size()?frame.words[0][7:0]:'x;
     if(observe_nor_reset(device,op)) return;
     if(!frame.words.size()) return;
+    observe_bfpt_address_mode(device,op);
     if(cfg.monitor_bfpt_qer.exists(device) && !frame.opcode_omitted) begin
       spi_service_types::nor_qer_t qer;
       logic [7:0] qe_read_op;
@@ -352,7 +397,10 @@ class spi_monitor extends uvm_monitor;
       if(frame.words.size()<=address_count || dummy || (sfdp_io.lanes && (position || mode_clocks_left))) begin
         frame.malformed=1; frame.reason="Incomplete NOR header"; return;
       end
-      if(sfdp_io.lanes && !cfg.monitor_bank_read) frame.nor_address=0;
+      if(cfg.monitor_bfpt_address.exists(device) && address_count==4 &&
+         (cfg.monitor_bfpt_address[device].address_switch.enter_bar ||
+          cfg.monitor_bfpt_address[device].address_switch.exit_bar)) frame.nor_address=0;
+      else if(sfdp_io.lanes && !cfg.monitor_bank_read && !observed_bank.exists(device)) frame.nor_address=0;
       else frame.nor_address=frame.qpi?0:(observed_bank.exists(device)?observed_bank[device]:8'hxx);
       for(int i=1;i<=address_count;i++)
         frame.nor_address=(frame.nor_address<<8)|frame.words[i][7:0];
@@ -422,6 +470,7 @@ class spi_monitor extends uvm_monitor;
 
   function void flush_decoder();
     observed_bank.delete(); observed_four_byte.delete(); observed_qe.delete();
+    observed_address_wel.delete();
     nor_reset_armed.delete(); nor_reset_ready_at.delete();
     quad_next.delete(); quad_wrap.delete();
     qpi_devices.delete(); qpi_parameter.delete(); qpi_wrap.delete();
@@ -529,6 +578,10 @@ class spi_monitor extends uvm_monitor;
       frame.qpi=auto_quad && qpi_devices.exists(frame.selected_device);
       frame.nor_reset_ignored=auto_nor && nor_reset_ready_at.exists(frame.selected_device) &&
         $realtime<nor_reset_ready_at[frame.selected_device];
+      if(cfg.monitor_bfpt_address.exists(frame.selected_device) &&
+         !observed_four_byte.exists(frame.selected_device) &&
+         cfg.monitor_bfpt_address[frame.selected_device].address_mode!=1)
+        observed_four_byte[frame.selected_device]=(cfg.monitor_bfpt_address[frame.selected_device].address_mode==2);
       address_count=!frame.qpi && (observed_four_byte.exists(frame.selected_device) ?
         observed_four_byte[frame.selected_device] : cfg.monitor_four_byte)?4:3;
       phase_index=0; byte_index=0; position=0;

@@ -99,9 +99,11 @@ endtask
 // Physical selections own their flash wire-mode and read-parameter state.
 byte unsigned quad_io_next[int unsigned],qpi_parameter[int unsigned];
 bit qpi_enabled[int unsigned];
+bit sfdp_four_byte_mode[int unsigned];
 int unsigned quad_reset_epoch=0;
 always @(negedge rst_n) begin
   quad_io_next.delete(); qpi_enabled.delete(); qpi_parameter.delete();
+  sfdp_four_byte_mode.delete();
   quad_reset_epoch++;
 end
 
@@ -369,6 +371,7 @@ task automatic nor_soft_reset(input bit [1:0] mode,input time recovery,output in
   if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
 
   qpi_enabled.delete(device); qpi_parameter.delete(device); quad_io_next.delete(device);
+  sfdp_four_byte_mode.delete(device);
   if(device==0) geometry=null;
   else geometry_by_device.delete(device);
   if(!recovery) return;
@@ -501,7 +504,8 @@ task automatic nor_sfdp_io_read(input bit [1:0] mode,input byte unsigned opcode,
     if(!(address_bytes inside {0,4})) return;
     addr_bytes=4;
   end else begin
-    addr_bytes=address_bytes ? address_bytes : (map.address_mode==2 ? 4 : 3);
+    addr_bytes=address_bytes ? address_bytes : ((map.address_mode==2 ||
+                 (sfdp_four_byte_mode.exists(selected_device) && sfdp_four_byte_mode[selected_device])) ? 4 : 3);
     if(!(addr_bytes inside {3,4}) || (map.address_mode==0 && addr_bytes!=3) ||
        (map.address_mode==2 && addr_bytes!=4) ||
        (addr_bytes==3 && 64'(address)+payload.size()>64'h1000000)) return;
@@ -524,6 +528,63 @@ task automatic nor_sfdp_io_read(input bit [1:0] mode,input byte unsigned opcode,
   end
   word_stream(mode,lanes,widths,directions,ddrs,lsbs,gaps,tx,rx,offsets,flags,status);
   foreach(rx[i]) payload[i]=rx[i][7:0];
+endtask
+
+// Select the global addressing width using the mechanisms advertised for this direction.
+task automatic nor_set_sfdp_address_mode(input bit [1:0] mode,input bit four_byte,
+    input int unsigned polls,output int status);
+  spi_service_types::nor_geometry map;
+  spi_service_types::nor_address_switch_t methods;
+  bit direct_command,requires_wren,bank_register;
+  int unsigned device,epoch;
+  logic [7:0] payload[$],empty[$],requested_bank,opcode;
+  status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || !polls || qpi_enabled.exists(device) ||
+     quad_io_next.exists(device)) return;
+  map=get_device_geometry(device);
+  if(map==null) return;
+  if(map.address_mode!=1) begin
+    if(four_byte==(map.address_mode==2)) status=0;
+    return;
+  end
+  methods=map.address_switch;
+  direct_command=four_byte ? methods.enter_direct : methods.exit_direct;
+  requires_wren=four_byte ? methods.enter_wren : methods.exit_wren;
+  bank_register=four_byte ? methods.enter_bar : methods.exit_bar;
+  if(!(direct_command || requires_wren || bank_register)) return;
+  nor_wait(mode,polls,status); if(status) return;
+  if(direct_command || requires_wren) begin
+    if(!direct_command) begin
+      nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+      payload='{0};
+      nor_frame(mode,'{8'h05},1,1,0,payload,status); if(status) return;
+      if(payload[0][1]!==1'b1) begin status=4; return; end
+    end
+    opcode=four_byte ? 8'hb7 : 8'he9;
+    if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+    sfdp_four_byte_mode.delete(device);
+    nor_frame(mode,'{opcode},0,1,0,empty,status); if(status) return;
+    if(!direct_command) begin
+      nor_frame(mode,'{8'h04},0,1,0,empty,status); if(status) return;
+    end
+  end else begin
+    payload='{0};
+    nor_frame(mode,'{8'h16},1,1,0,payload,status); if(status) return;
+    if($isunknown(payload[0])) begin status=4; return; end
+    requested_bank={four_byte,payload[0][6:0]};
+    if(payload[0]!==requested_bank) begin
+      if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+      sfdp_four_byte_mode.delete(device);
+      payload='{requested_bank};
+      nor_frame(mode,'{8'h17},0,1,0,payload,status); if(status) return;
+      payload='{0};
+      nor_frame(mode,'{8'h16},1,1,0,payload,status); if(status) return;
+      if(payload[0]!==requested_bank) begin status=4; return; end
+    end
+  end
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  sfdp_four_byte_mode[device]=four_byte;
 endtask
 
 // Execute one dedicated-address read, page program or block erase.

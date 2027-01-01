@@ -70,6 +70,7 @@ interface spi_responder_if  (
   // Optional stimulus policy, never a DUT reference.
   bit flash_enabled=0,write_enabled=0,four_byte=0;
   bit bfpt_io_enabled;
+  bit bfpt_address_control;
   bit nor_reset_enabled,nor_reset_armed,nor_reset_default_four_byte,frame_reset_busy;
   time nor_reset_recovery=30us;
   realtime nor_reset_ready_at;
@@ -169,8 +170,14 @@ interface spi_responder_if  (
     return {q.data[1][7:0],q.data[2][7:0],q.data[3][7:0]};
   endfunction
   function automatic longint unsigned bank_base(input int unsigned n);
+    if(bfpt_bar_enabled()) return n==3 ? longint'(current_bank[6:0])<<24 : 0;
     if(!bank_enabled || !(n inside {3,4})) return 0;
     return longint'(current_bank)<<(8*n);
+  endfunction
+
+  function automatic bit bfpt_bar_enabled();
+    return bfpt_address_control && geometry!=null && geometry.address_mode==1 &&
+           (geometry.address_switch.enter_bar || geometry.address_switch.exit_bar);
   endfunction
   bit protected_sector[longint unsigned];
   bit program_error,erase_error;
@@ -552,6 +559,8 @@ interface spi_responder_if  (
     end
     if(power_enabled && tr.data[0][7:0]==wake_op) return electronic_id;
     if(protection_enabled && tr.data[0][7:0]==protection_read_op) return protection_value;
+    if(bfpt_bar_enabled() && !frame_qpi && tr.data[0][7:0]===8'h16)
+      return {four_byte,current_bank[6:0]};
     if(bank_enabled && tr.data[0][7:0]==bank_read_opcode) return current_bank;
     if(depth_opcode && tr.data[0][7:0]==depth_opcode)
       return phase_no==1?parked.size()+int'(pending_array):launch_count;
@@ -651,6 +660,29 @@ interface spi_responder_if  (
     from_4bait=geometry!=null && geometry.four_byte_ptr!=0;
     dedicated_erase=0;
     if(power_handles(tr,op)) return;
+    if(bfpt_address_control && !tr.opcode_omitted && op inside {8'hb7,8'he9}) begin
+      bit direct_command,requires_wren;
+      direct_command=op==8'hb7 ? geometry.address_switch.enter_direct : geometry.address_switch.exit_direct;
+      requires_wren=op==8'hb7 ? geometry.address_switch.enter_wren : geometry.address_switch.exit_wren;
+      if(frame_qpi || frame_partial || tr.data.size()!=1 || frame_busy || suspended ||
+         geometry.address_mode!=1 || !(direct_command || (requires_wren && write_enabled)))
+        tr.code[9]=1;
+      else four_byte=(op==8'hb7);
+      return;
+    end
+    if(bfpt_bar_enabled() && !tr.opcode_omitted && op inside {8'h16,8'h17}) begin
+      if(op==8'h16) return;
+      if(frame_qpi || frame_partial || tr.data.size()!=2 || frame_busy || suspended ||
+         $isunknown(tr.data[1][7:0])) tr.code[9]=1;
+      else if(tr.data[1][7]!=four_byte &&
+              !(tr.data[1][7]?geometry.address_switch.enter_bar:geometry.address_switch.exit_bar))
+        tr.code[9]=1;
+      else begin
+        current_bank={1'b0,tr.data[1][6:0]};
+        four_byte=tr.data[1][7];
+      end
+      return;
+    end
     if(bfpt_status_read(op) && !tr.opcode_omitted) return;
     if(bfpt_status_write(op) && !tr.opcode_omitted) begin
       if(frame_partial || frame_busy || suspended || frame_qpi || qe_pending || !write_enabled ||
@@ -1035,7 +1067,8 @@ interface spi_responder_if  (
     frame_qpi=flash_enabled && quad_io_enabled && qpi_mode;
     frame_reset_busy=nor_reset_enabled && $realtime<nor_reset_ready_at;
     if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes ||
-                         nor_reset_enabled || nor_identification_enabled || bfpt_io_enabled || bfpt_qer_enabled)) begin
+                         nor_reset_enabled || nor_identification_enabled || bfpt_io_enabled ||
+                         bfpt_qer_enabled || bfpt_address_control)) begin
       finish_array();
       frame_qe=qe_value;
       quad_dummy_complete=0;
@@ -1087,6 +1120,7 @@ interface spi_responder_if  (
               turnaround=1+address_bytes(q.data[0][7:0]);
               if(bfpt_status_read(q.data[0][7:0]) ||
                  (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h05,8'h35})) turnaround=1;
+              if(bfpt_bar_enabled() && q.data[0][7:0]===8'h16) turnaround=1;
               dummy_edges=(decode_op inside {8'h0b,8'h6b,8'h5a} ||
                            (dedicated && decode_op===8'h3b))?16:0;
               if(sfdp_io) dummy_edges=2*io_timing.wait_clocks;
@@ -1188,6 +1222,9 @@ interface spi_responder_if  (
             else if(!phase_no && nor_identification_enabled) dq_oe=0;
             if(phase_no && (qe_blocks(q.data[0][7:0]) || bfpt_status_write(q.data[0][7:0]) ||
                (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h31,8'h50}))) dq_oe=0;
+            if(phase_no && bfpt_address_control &&
+               (q.data[0][7:0] inside {8'hb7,8'he9} ||
+                (bfpt_bar_enabled() && q.data[0][7:0]===8'h17))) dq_oe=0;
             if(nor_reset_enabled && (frame_reset_busy || !phase_no ||
                (q.data[0][7:0] inside {8'h66,8'h99}))) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
@@ -1215,6 +1252,16 @@ interface spi_responder_if  (
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
+    if(bfpt_address_control) begin
+      if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}) || geometry==null ||
+         (bfpt_bar_enabled() && bank_enabled)) $fatal(1,"Invalid BFPT address mode profile");
+      if(nor_reset_opcode_conflict(8'hb7) || nor_reset_opcode_conflict(8'he9) ||
+         (bfpt_bar_enabled() && (nor_reset_opcode_conflict(8'h16) || nor_reset_opcode_conflict(8'h17))))
+        $fatal(1,"BFPT address mode opcode conflict");
+      foreach(aliases[op])
+        if(aliases[op] inside {8'hb7,8'he9} || (bfpt_bar_enabled() && aliases[op] inside {8'h16,8'h17}))
+          $fatal(1,"BFPT address mode opcodes cannot be alias targets");
+    end
     if(bfpt_qer_enabled) begin
       if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}) ||
          geometry==null || geometry.qer!=bfpt_qer)
@@ -1274,6 +1321,7 @@ interface spi_responder_if  (
       disable fork;
       idle();
       current_bank=0; write_enabled=0; quad_io_next=0; quad_wrap_bytes=0;
+      if(bfpt_address_control) four_byte=geometry.address_mode==2;
       nor_reset_armed=0; nor_reset_ready_at=0; frame_reset_busy=0;
       qpi_mode=0; frame_qpi=0; qpi_parameter=0; qpi_wrap_length=8;
       power_down=0; power_deadline=0; frame_power=POWER_READY; frame_busy=0;
