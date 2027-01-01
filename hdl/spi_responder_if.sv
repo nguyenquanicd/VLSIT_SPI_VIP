@@ -68,6 +68,7 @@ interface spi_responder_if  (
   packet opcodes[bit[7:0]];
   // Optional stimulus policy, never a DUT reference.
   bit flash_enabled=0,write_enabled=0,four_byte=0;
+  bit dedicated_4byte_opcodes;
   longint unsigned capacity_bytes=0;
   bit bank_enabled,bank_needs_wren;
   byte unsigned current_bank,bank_write_opcode,bank_read_opcode;
@@ -293,11 +294,20 @@ interface spi_responder_if  (
       return 8'hff;
     return storage.exists(a)?storage[a]:8'hff;
   endfunction
+  function automatic bit is_dedicated(input logic [7:0] op);
+    return dedicated_4byte_opcodes && !frame_qpi && spi_service_types::nor_dedicated_4byte(op);
+  endfunction
+
+  function automatic int unsigned address_bytes(input logic [7:0] op);
+    if(is_dedicated(op)) return 4;
+    return four_byte && !frame_qpi && op!==8'h5a?4:3;
+  endfunction
+
   function automatic longint unsigned address_of(packet tr);
     longint unsigned a;
     a=0;
-    for(int j=1;j<=(four_byte && !frame_qpi?4:3);j++) a=(a<<8)|tr.data[j][7:0];
-    return frame_qpi?a:bank_base(four_byte?4:3)+a;
+    for(int j=1;j<=address_bytes(tr.data[0][7:0]);j++) a=(a<<8)|tr.data[j][7:0];
+    return frame_qpi || is_dedicated(tr.data[0][7:0])?a:bank_base(address_bytes(tr.data[0][7:0]))+a;
   endfunction
   function automatic bit configure_protection(input byte unsigned read_op,write_op,
       field_mask,reset_value,input byte unsigned lock_mask=0);
@@ -400,6 +410,11 @@ interface spi_responder_if  (
       return phase_no==1?parked.size()+int'(pending_array):launch_count;
     if(tr.data[0][7:0]==flag_status_opcode)
       return {$realtime>=busy_until,suspended && pending_erase,erase_error,program_error,protection_error,suspended && !pending_erase,2'b0};
+    if(is_dedicated(tr.data[0][7:0]) &&
+       tr.data[0][7:0] inside {8'h13,8'h0c,8'h3c,8'h6c}) begin
+      if(phase_no<turnaround || frame_busy && !suspended || $realtime<busy_until) return 8'hff;
+      return array_byte(address_of(tr)+phase_no-turnaround);
+    end
     if(operations.exists(tr.data[0][7:0])) begin
       operation_t op;
       op=operations[tr.data[0][7:0]];
@@ -429,10 +444,19 @@ interface spi_responder_if  (
     longint unsigned a,base;
     int unsigned addr_len;
     byte unsigned op;
+    bit dedicated;
     finish_array();
     if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
-    op=tr.data[0]; addr_len=four_byte && !frame_qpi?4:3;
+    op=tr.data[0]; addr_len=address_bytes(op); dedicated=is_dedicated(op);
     if(power_handles(tr,op)) return;
+    if(dedicated) begin
+      if(frame_partial || tr.data.size()<5) begin tr.code[9]=1; return; end
+      for(int i=1;i<=4;i++) if($isunknown(tr.data[i][7:0])) begin
+        tr.code[9]=1; return;
+      end
+      tr.address=address_of(tr);
+      op=spi_service_types::nor_4byte_base_opcode(op);
+    end
     if(quad_io_enabled && !frame_qpi && op==8'h38) begin
       if(frame_partial || tr.data.size()!=1 || (frame_busy && !suspended)) tr.code[9]=1;
       else begin qpi_mode=1; qpi_parameter=0; end
@@ -526,7 +550,7 @@ interface spi_responder_if  (
         return;
       end
       if(op==8'h04) begin write_enabled=0; return; end
-      if(erase_bytes.exists(op) || op inside {8'h20,8'h60,8'hc7}) begin
+      if(erase_bytes.exists(op) || (dedicated && op==8'hd8) || op inside {8'h20,8'h60,8'hc7}) begin
         if(!nested_erase || operation_limit<2 || op inside {8'h60,8'hc7}) begin
           erase_error=1; write_enabled=0; return;
         end
@@ -535,11 +559,14 @@ interface spi_responder_if  (
         if(operation_limit<2) begin program_error=1; write_enabled=0; return; end
       end else return;
     end
-    if(erase_bytes.exists(op)) begin
+    if(erase_bytes.exists(op) || (dedicated && op inside {8'h20,8'hd8})) begin
       int unsigned span;
       if(!write_enabled || tr.data.size()!=1+addr_len) return;
-      span=erase_bytes[op]; a=address_of(tr); base=a-a%span;
-      if((geometry!=null && !geometry.permits(base,op)) || !admissible(base,span)) begin
+      span=dedicated?(op==8'h20?4096:65536):erase_bytes[op];
+      a=address_of(tr); base=a-a%span;
+      if((geometry!=null && (!geometry.permits(base,op) ||
+           (dedicated && (!erase_bytes.exists(op) || erase_bytes[op]!=span)))) ||
+         !admissible(base,span)) begin
         erase_error=1; write_enabled=0; return;
       end
       park_current(); start_array(1,base,span,erase_ns); return;
@@ -721,7 +748,7 @@ interface spi_responder_if  (
     selection_t selection;
     wait(cs_n===0);
     frame_qpi=flash_enabled && quad_io_enabled && qpi_mode;
-    if(flash_enabled && (power_enabled || quad_io_enabled)) begin
+    if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes)) begin
       finish_array();
       quad_dummy_complete=0;
       frame_partial=0; frame_power=power_state();
@@ -744,7 +771,8 @@ interface spi_responder_if  (
         int lanes,n,phase_no,idx;
         logic [31:0] reply_byte;
         logic [31:0] v;
-        bit double_rate,quad_read,quad_wrap,qpi_read;
+        bit double_rate,quad_read,quad_wrap,qpi_read,dedicated;
+        logic [7:0] decode_op;
         phase_no=q.opcode_omitted?1:0;
         forever begin
           double_rate=ddr;
@@ -755,8 +783,11 @@ interface spi_responder_if  (
               if((!power_enabled || frame_power==POWER_READY) &&
                  !$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0]))
                 q.data[0]=aliases[q.data[0][7:0]];
-              turnaround=(four_byte && !frame_qpi && q.data[0]!=8'h5a)?5:4;
-              dummy_edges=q.data[0] inside {8'h0b,8'h6b,8'h5a}?16:0;
+              dedicated=is_dedicated(q.data[0][7:0]);
+              decode_op=dedicated?spi_service_types::nor_4byte_base_opcode(q.data[0][7:0]):q.data[0][7:0];
+              turnaround=1+address_bytes(q.data[0][7:0]);
+              dummy_edges=(decode_op inside {8'h0b,8'h6b,8'h5a} ||
+                           (dedicated && decode_op===8'h3b))?16:0;
             end
             quad_read=quad_io_enabled && phase_no && nor_mode_lanes(q.data[0][7:0],frame_qpi)!=0;
             quad_wrap=quad_io_enabled && !frame_qpi && phase_no && q.data[0][7:0]===8'h77;
@@ -779,6 +810,12 @@ interface spi_responder_if  (
                 double_rate=address_ddr[q.data[0][7:0]];
               if(phase_no>=turnaround && payload_ddr.exists(q.data[0][7:0]))
                 double_rate=payload_ddr[q.data[0][7:0]];
+            end else if(phase_no && dedicated) begin
+              double_rate=0;
+              if(phase_no>=turnaround) begin
+                if(decode_op inside {8'h6b,8'h32}) lanes=4;
+                else if(decode_op===8'h3b) lanes=2;
+              end
             end else if(phase_no>=turnaround && phase_no && q.data[0] inside {8'h6b,8'h32}) lanes=4;
           end
           if(!flash_enabled && phase_no==1) begin
@@ -803,6 +840,8 @@ interface spi_responder_if  (
             else if(!frame_qpi && flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
             end else if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
+            if(flash_enabled && phase_no && dedicated &&
+               (phase_no<turnaround || !(decode_op inside {8'h03,8'h0b,8'h3b,8'h6b}))) dq_oe=0;
             if(flash_enabled && power_enabled) begin
               if(!phase_no || frame_power!=POWER_READY || q.data[0]==sleep_op) dq_oe=0;
               if(phase_no && q.data[0]==wake_op)
@@ -816,7 +855,8 @@ interface spi_responder_if  (
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
-          if((quad_read || qpi_read) && phase_no>=turnaround) q.returned.push_back(reply_byte[7:0]);
+          if((quad_read || qpi_read || (dedicated && decode_op inside {8'h03,8'h0b,8'h3b,8'h6b}))
+             && phase_no>=turnaround) q.returned.push_back(reply_byte[7:0]);
           if(phase_no==0 && opcodes.exists(v[7:0])) r=opcodes[v[7:0]];
           if(!double_rate && !mode[0]) @(sclk);
           phase_no++;
@@ -832,6 +872,22 @@ interface spi_responder_if  (
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
     if(quad_io_enabled && !quad_io_config_valid()) $fatal(1,"Invalid NOR Quad I/O profile");
+    if(dedicated_4byte_opcodes) begin
+      if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}))
+        $fatal(1,"Dedicated four-byte NOR instructions require the SDR flash profile");
+      for(int i=0;i<256;i++) begin
+        byte unsigned op;
+        op=8'(i);
+        if(!spi_service_types::nor_dedicated_4byte(op)) continue;
+        if(operations.exists(op) || aliases.exists(op) || erase_bytes.exists(op) ||
+           op inside {flag_status_opcode,clear_flags_opcode} ||
+           (bank_enabled && op inside {bank_read_opcode,bank_write_opcode}) ||
+           (suspend_enabled && op inside {suspend_opcode,resume_opcode}) ||
+           (power_enabled && op inside {sleep_op,wake_op}) ||
+           (protection_enabled && op inside {protection_read_op,protection_write_op}) ||
+           (depth_opcode && op==depth_opcode)) $fatal(1,"Dedicated four-byte NOR opcode conflict");
+      end
+    end
     running=1;
     idle();
     forever begin

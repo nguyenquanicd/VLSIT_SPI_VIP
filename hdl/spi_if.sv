@@ -24,6 +24,24 @@ typedef struct {
   bit [1:0] flags[$];
 } transfer_t;
 
+function automatic bit nor_dedicated_4byte(input logic [7:0] opcode);
+  return opcode inside {8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34,8'h21,8'hdc};
+endfunction
+
+function automatic logic [7:0] nor_4byte_base_opcode(input logic [7:0] opcode);
+  case(opcode)
+    8'h13:return 8'h03;
+    8'h0c:return 8'h0b;
+    8'h3c:return 8'h3b;
+    8'h6c:return 8'h6b;
+    8'h12:return 8'h02;
+    8'h34:return 8'h32;
+    8'h21:return 8'h20;
+    8'hdc:return 8'hd8;
+    default:return opcode;
+  endcase
+endfunction
+
 function automatic bit quad_io_opcode(input logic [7:0] op);
   return op inside {8'heb,8'he7,8'he3};
 endfunction

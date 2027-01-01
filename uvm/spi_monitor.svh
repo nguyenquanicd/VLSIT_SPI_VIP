@@ -213,7 +213,14 @@ class spi_monitor extends uvm_monitor;
     if(frame.malformed) return;
     if(op===cfg.monitor_bank_read && frame.returned.size()>=2)
       observed_bank=frame.returned[1];
-    if(op inside {8'h03,8'h0b,8'h6b,8'h02,8'h32,cfg.monitor_erase}) begin
+    if(cfg.monitor_dedicated_4byte && !frame.qpi && spi_service_types::nor_dedicated_4byte(op)) begin
+      if(frame.words.size()<5 || dummy || position) begin
+        frame.malformed=1; frame.reason="Incomplete dedicated four-byte NOR header"; return;
+      end
+      frame.nor_address={8'b0,frame.words[1][7:0],frame.words[2][7:0],
+                         frame.words[3][7:0],frame.words[4][7:0]};
+      frame.nor_address_valid=!$isunknown(frame.nor_address);
+    end else if(op inside {8'h03,8'h0b,8'h6b,8'h02,8'h32,cfg.monitor_erase}) begin
       if(frame.words.size()<=address_count || dummy) begin
         frame.malformed=1; frame.reason="Incomplete NOR header"; return;
       end
@@ -409,7 +416,13 @@ class spi_monitor extends uvm_monitor;
     width=cfg.monitor_lanes; ddr=cfg.monitor_ddr; lsb=cfg.monitor_lsb;
     if(auto_nor) begin
       width=1; ddr=0; lsb=0;
-      if(byte_index>address_count && frame.words[0][7:0] inside {8'h32,8'h6b}) width=4;
+      if(byte_index>address_count) begin
+        if(frame.words[0][7:0] inside {8'h32,8'h6b} ||
+           (cfg.monitor_dedicated_4byte && !frame.qpi && frame.words[0][7:0] inside {8'h34,8'h6c}))
+          width=4;
+        else if(cfg.monitor_dedicated_4byte && !frame.qpi && frame.words[0][7:0]===8'h3c)
+          width=2;
+      end
       if(frame.qpi) width=4;
       else if(auto_quad && byte_index) begin
         int unsigned data_width;
@@ -444,8 +457,11 @@ class spi_monitor extends uvm_monitor;
     frame.valid_bits+=width; position+=width;
     if(position==8) begin
       position=0; byte_index++;
+      if(auto_nor && !frame.qpi && cfg.monitor_dedicated_4byte && byte_index==1 &&
+         spi_service_types::nor_dedicated_4byte(frame.words[0][7:0])) address_count=4;
       if(auto_nor && !frame.qpi && byte_index==1+address_count &&
-          frame.words[0][7:0] inside {8'h0b,8'h6b}) begin
+         (frame.words[0][7:0] inside {8'h0b,8'h6b} ||
+          (cfg.monitor_dedicated_4byte && frame.words[0][7:0] inside {8'h0c,8'h3c,8'h6c}))) begin
         skip_trailing=!layout.clock_mode[0];
         dummy=16;
       end

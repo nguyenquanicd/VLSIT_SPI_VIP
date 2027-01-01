@@ -64,3 +64,7 @@ See [register-controlled protection](protection.md) for absolute and complemente
 ## Protection-aware erase planning
 
 See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.
+
+## Dedicated four-byte instructions
+
+See [dedicated four-byte instructions](dedicated_4byte.md) for commands carrying a full 32-bit array address.

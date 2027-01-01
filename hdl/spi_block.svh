@@ -303,6 +303,48 @@ task automatic bank_transfer(input bit [1:0] mode,input bit four_byte,
 endtask
 
 
+// Execute one dedicated-address read, page program or block erase.
+task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcode,
+    input logic [31:0] address,input int unsigned page_bytes,polls,
+    input byte unsigned flag_op,inout logic [7:0] payload[$],output int status);
+  logic [7:0] header[$],check_bytes[$],empty[$];
+  int unsigned lanes,span,dummy;
+  bit reading;
+  status=1;
+  if(rst_n!==1 || !(mode inside {0,3}) || !polls || $isunknown(address) ||
+     qpi_enabled.exists(selected_device) || quad_io_next.exists(selected_device) ||
+     !spi_service_types::nor_dedicated_4byte(opcode)) return;
+  lanes=opcode inside {8'h34,8'h6c}?4:(opcode==8'h3c?2:1);
+  dummy=opcode inside {8'h0c,8'h3c,8'h6c}?16:0;
+  reading=opcode inside {8'h13,8'h0c,8'h3c,8'h6c};
+  span=opcode==8'h21?4096:(opcode==8'hdc?65536:0);
+  if(span) begin
+    if(payload.size() || address%span) return;
+  end else if(reading) begin
+    if(!payload.size() || 64'(address)+payload.size()>64'h100000000) return;
+  end else begin
+    if(!page_bytes || !payload.size() || payload.size()>page_bytes-address%page_bytes ||
+       64'(address)+payload.size()>64'h100000000) return;
+    foreach(payload[i]) if($isunknown(payload[i])) return;
+  end
+  nor_wait(mode,polls,status); if(status) return;
+  if(!reading) begin
+    nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+    check_bytes='{8'h00};
+    nor_frame(mode,'{8'h05},1,1,0,check_bytes,status); if(status) return;
+    if(check_bytes[0][1:0]!==2'b10) begin status=4; return; end
+  end
+  header='{opcode,address[31:24],address[23:16],address[15:8],address[7:0]};
+  nor_frame(mode,header,reading,lanes,dummy,payload,status);
+  if(status || reading) return;
+  nor_wait(mode,polls,status); if(status) return;
+  if(flag_op) begin
+    check_bytes='{8'h00};
+    nor_frame(mode,'{flag_op},1,1,0,check_bytes,status);
+    if(!status && check_bytes[0][5:4]!==0) status=5;
+  end
+endtask
+
 // Launch on the currently selected bank without consuming the busy interval.
 task automatic nor_launch(input bit [1:0] mode,input bit four_byte,
     input bit [31:0] address,input bit erase_en,quad,input int unsigned unit_bytes,
