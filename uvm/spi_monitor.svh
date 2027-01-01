@@ -439,7 +439,9 @@ class spi_monitor extends uvm_monitor;
     width=cfg.monitor_lanes; ddr=cfg.monitor_ddr; lsb=cfg.monitor_lsb;
     if(auto_nor) begin
       width=1; ddr=0; lsb=0;
-      if(byte_index && sfdp_io.lanes) width=sfdp_io.lanes;
+      if(byte_index && sfdp_io.lanes)
+        width=byte_index<=address_count?
+              spi_service_types::nor_sfdp_address_lanes(frame.words[0][7:0]):sfdp_io.lanes;
       if(byte_index && cfg.monitor_dedicated_4byte && !frame.qpi &&
          frame.words[0][7:0]===8'h3e &&
          cfg.monitor_4bait_quad_program.exists(frame.selected_device)) width=4;
@@ -491,7 +493,10 @@ class spi_monitor extends uvm_monitor;
         bit [39:0] key;
         key={frame.selected_device,frame.words[0][7:0]};
         if(cfg.monitor_io_timing.exists(key)) sfdp_io=cfg.monitor_io_timing[key];
-        else begin frame.malformed=1; frame.reason="SFDP I/O timing is unavailable"; end
+        else if(cfg.monitor_4bait_timing.exists(frame.selected_device) ||
+                frame.words[0][7:0] inside {8'hbc,8'hec}) begin
+          frame.malformed=1; frame.reason="SFDP read timing is unavailable";
+        end
       end
       if(sfdp_io.lanes && byte_index==1+address_count) begin
         mode_clocks_left=sfdp_io.mode_clocks;
@@ -500,7 +505,7 @@ class spi_monitor extends uvm_monitor;
           dummy=2*sfdp_io.wait_clocks;
         end
       end
-      if(auto_nor && !frame.qpi && byte_index==1+address_count &&
+      if(auto_nor && !frame.qpi && !sfdp_io.lanes && byte_index==1+address_count &&
          (frame.words[0][7:0] inside {8'h0b,8'h6b} ||
           (cfg.monitor_dedicated_4byte && frame.words[0][7:0] inside {8'h0c,8'h3c,8'h6c}))) begin
         skip_trailing=!layout.clock_mode[0];

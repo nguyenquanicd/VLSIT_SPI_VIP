@@ -1,5 +1,7 @@
 # Unreleased
 
+Added BFPT-derived mode and wait timing for dedicated four-byte Dual Output and Quad Output reads.
+
 Added 4BAIT-driven four-byte Quad I/O Page Program (3Eh) to controller, responder and monitor paths.
 
 Initial unverified initiator and pin monitor preview.

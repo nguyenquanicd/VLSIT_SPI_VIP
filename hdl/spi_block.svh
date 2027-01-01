@@ -303,7 +303,7 @@ task automatic bank_transfer(input bit [1:0] mode,input bit four_byte,
 endtask
 
 
-// One explicit 4BAIT Dual/Quad I/O read, with optional sub-byte mode clocks.
+// One explicit 4BAIT Dual/Quad read, with optional sub-byte mode clocks.
 task automatic nor_sfdp_io_read(input bit [1:0] mode,input byte unsigned opcode,
     input logic [31:0] address,mode_pattern,
     inout logic [7:0] payload[$],output int unsigned status);
@@ -324,7 +324,7 @@ task automatic nor_sfdp_io_read(input bit [1:0] mode,input byte unsigned opcode,
   mode_width=timing.lanes*timing.mode_clocks;
   for(int i=0;i<mode_width;i++) if($isunknown(mode_pattern[i])) return;
 
-  lanes='{1,timing.lanes}; widths='{8,32}; directions='{0,0};
+  lanes='{1,spi_service_types::nor_sfdp_address_lanes(opcode)}; widths='{8,32}; directions='{0,0};
   gaps='{0,0}; ddrs='{0,0}; lsbs='{0,0}; tx='{32'(opcode),address};
   if(mode_width) begin
     lanes.push_back(timing.lanes); widths.push_back(mode_width);
@@ -351,7 +351,7 @@ task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcod
   status=1;
   if(rst_n!==1 || !(mode inside {0,3}) || !polls || $isunknown(address) ||
      qpi_enabled.exists(selected_device) || quad_io_next.exists(selected_device)) return;
-  if(spi_service_types::nor_sfdp_io_opcode(opcode)) return;
+  if(opcode inside {8'hbc,8'hec}) return;
   device_map=get_device_geometry(selected_device);
   if(device_map!=null && device_map.four_byte_ptr) begin
     if(!device_map.supports_4byte(opcode)) return;
@@ -376,6 +376,10 @@ task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcod
     foreach(payload[i]) if($isunknown(payload[i])) return;
   end
   nor_wait(mode,polls,status); if(status) return;
+  if(reading && device_map!=null && device_map.io_timing.exists(opcode)) begin
+    nor_sfdp_io_read(mode,opcode,address,32'hffffffff,payload,status);
+    return;
+  end
   if(!reading) begin
     nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
     check_bytes='{8'h00};

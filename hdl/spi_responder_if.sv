@@ -489,7 +489,8 @@ interface spi_responder_if  (
           tr.code[9]=1; return;
         end
       end
-      if(spi_service_types::nor_sfdp_io_opcode(wire_op)) begin
+      if(wire_op inside {8'hbc,8'hec} ||
+         (from_4bait && spi_service_types::nor_sfdp_io_opcode(wire_op))) begin
         if(!from_4bait || !quad_dummy_complete || $isunknown(tr.mode_bits) ||
            (frame_busy && !suspended) || (capacity_bytes && tr.address>=capacity_bytes))
           tr.code[9]=1;
@@ -829,7 +830,10 @@ interface spi_responder_if  (
                  !$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0]))
                 q.data[0]=aliases[q.data[0][7:0]];
               dedicated=is_dedicated(q.data[0][7:0]);
-              sfdp_io=dedicated && spi_service_types::nor_sfdp_io_opcode(q.data[0][7:0]);
+              sfdp_io=dedicated &&
+                      (q.data[0][7:0] inside {8'hbc,8'hec} ||
+                       (geometry!=null && geometry.four_byte_ptr &&
+                        spi_service_types::nor_sfdp_io_opcode(q.data[0][7:0])));
               io_timing='0;
               if(sfdp_io && geometry!=null && geometry.io_timing.exists(q.data[0][7:0]))
                 io_timing=geometry.io_timing[q.data[0][7:0]];
@@ -862,7 +866,9 @@ interface spi_responder_if  (
                 double_rate=payload_ddr[q.data[0][7:0]];
             end else if(phase_no && dedicated) begin
               double_rate=0;
-              if(sfdp_io) lanes=decode_op===8'hbb?2:4;
+              if(sfdp_io && phase_no<turnaround)
+                lanes=spi_service_types::nor_sfdp_address_lanes(q.data[0][7:0]);
+              else if(sfdp_io && io_timing.lanes) lanes=io_timing.lanes;
               else if(q.data[0][7:0]===8'h3e) lanes=4;
               else if(phase_no>=turnaround) begin
                 if(decode_op inside {8'h6b,8'h32}) lanes=4;

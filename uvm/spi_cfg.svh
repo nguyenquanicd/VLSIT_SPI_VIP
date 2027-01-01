@@ -22,13 +22,16 @@ class spi_cfg extends uvm_object;
   bit monitor_4bait_erase[bit [39:0]];
   spi_service_types::nor_io_t monitor_io_timing[bit [39:0]];
   bit monitor_4bait_quad_program[int unsigned];
+  bit monitor_4bait_timing[int unsigned];
   function void set_sfdp_io(input int unsigned device,input spi_service_types::nor_geometry map);
     bit [39:0] obsolete[$];
     foreach(monitor_io_timing[key])
       if(key[39:8]==device) obsolete.push_back(key);
     foreach(obsolete[i]) monitor_io_timing.delete(obsolete[i]);
     monitor_4bait_quad_program.delete(device);
+    monitor_4bait_timing.delete(device);
     if(map!=null) begin
+      if(map.four_byte_ptr) monitor_4bait_timing[device]=1;
       foreach(map.io_timing[op]) monitor_io_timing[{device,op}]=map.io_timing[op];
       if(map.supports_4byte(8'h3e)) monitor_4bait_quad_program[device]=1;
     end

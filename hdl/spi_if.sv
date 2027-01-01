@@ -29,7 +29,15 @@ typedef struct packed {
 } nor_io_t;
 
 function automatic bit nor_sfdp_io_opcode(input logic [7:0] op);
-  return op inside {8'hbc,8'hec};
+  return op inside {8'h3c,8'h6c,8'hbc,8'hec};
+endfunction
+
+function automatic int unsigned nor_sfdp_address_lanes(input logic [7:0] op);
+  case(op)
+    8'hbc: return 2;
+    8'hec: return 4;
+    default: return 1;
+  endcase
 endfunction
 
 function automatic bit nor_dedicated_4byte(input logic [7:0] opcode);
@@ -227,12 +235,10 @@ class nor_geometry;
     case(cmd)
       8'h13:return four_byte_caps[0];
       8'h0c:return four_byte_caps[1];
-      8'h3c:return four_byte_caps[2];
-      8'h6c:return four_byte_caps[4];
       8'h12:return four_byte_caps[6];
       8'h34:return four_byte_caps[7];
       8'h3e:return four_byte_caps[8];
-      8'hbc,8'hec:return io_timing.exists(cmd);
+      8'h3c,8'h6c,8'hbc,8'hec:return io_timing.exists(cmd);
       default:return four_byte_sizes.exists(cmd);
     endcase
   endfunction
@@ -241,6 +247,10 @@ class nor_geometry;
     if(!four_byte_ptr) return 1;
     if(!present(four_byte_ptr,4*four_byte_words)) return 0;
     four_byte_caps=word_at(four_byte_ptr);
+    if(four_byte_caps[2] && image[basic+2][0])
+      io_timing[8'h3c]='{2,int'(image[basic+12][7:5]),int'(image[basic+12][4:0])};
+    if(four_byte_caps[4] && image[basic+2][6])
+      io_timing[8'h6c]='{4,int'(image[basic+10][7:5]),int'(image[basic+10][4:0])};
     if(four_byte_caps[3] && image[basic+2][4])
       io_timing[8'hbc]='{2,int'(image[basic+14][7:5]),int'(image[basic+14][4:0])};
     if(four_byte_caps[5] && image[basic+2][5])
