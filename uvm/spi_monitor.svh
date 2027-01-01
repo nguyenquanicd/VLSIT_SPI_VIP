@@ -12,6 +12,8 @@ class spi_transfer extends uvm_sequence_item;
   logic [39:0] nor_address;
   bit nor_address_valid,opcode_omitted,qpi;
   bit nor_reset_enable_seen,nor_reset_sequence,nor_reset_ignored;
+  bit nor_sr2_valid;
+  logic [7:0] nor_sr2='0;
   logic [63:0] nor_identity='0;
   int unsigned nor_identity_length;
   int unsigned wrap_bytes,nor_mode_width;
@@ -41,6 +43,7 @@ class spi_transfer extends uvm_sequence_item;
     opcode_omitted=source.opcode_omitted; wrap_bytes=source.wrap_bytes; qpi=source.qpi;
     valid_bits=source.valid_bits;
     nor_identity=source.nor_identity; nor_identity_length=source.nor_identity_length;
+    nor_sr2_valid=source.nor_sr2_valid; nor_sr2=source.nor_sr2;
     nor_reset_enable_seen=source.nor_reset_enable_seen;
     nor_reset_sequence=source.nor_reset_sequence; nor_reset_ignored=source.nor_reset_ignored;
     nor_mode_width=source.nor_mode_width; nor_mode_bits=source.nor_mode_bits;
@@ -60,6 +63,7 @@ class spi_transfer extends uvm_sequence_item;
     if(nor_reset_enable_seen!=other.nor_reset_enable_seen || nor_reset_sequence!=other.nor_reset_sequence ||
        nor_reset_ignored!=other.nor_reset_ignored) return 0;
     if(nor_identity!==other.nor_identity || nor_identity_length!=other.nor_identity_length) return 0;
+    if(nor_sr2_valid!=other.nor_sr2_valid || nor_sr2!==other.nor_sr2) return 0;
     if(valid_bits!==other.valid_bits || nor_mode_width!=other.nor_mode_width ||
        nor_mode_bits!==other.nor_mode_bits) return 0;
     return 1;
@@ -105,6 +109,8 @@ class spi_transfer extends uvm_sequence_item;
     recorder.record_field("nor_reset_ignored",nor_reset_ignored,1,UVM_BIN);
     recorder.record_field("nor_identity",nor_identity,64,UVM_HEX);
     recorder.record_field("nor_identity_length",nor_identity_length,32,UVM_DEC);
+    recorder.record_field("nor_sr2_valid",nor_sr2_valid,1,UVM_BIN);
+    recorder.record_field("nor_sr2",nor_sr2,8,UVM_HEX);
     recorder.record_field("wrap_bytes",wrap_bytes,32,UVM_DEC);
     recorder.record_field("selected_device",selected_device,32,UVM_DEC);
     recorder.record_string("reason",reason);
@@ -212,6 +218,7 @@ class spi_monitor extends uvm_monitor;
   byte unsigned quad_next[int unsigned];
   int unsigned quad_wrap[int unsigned],qpi_wrap[int unsigned];
   bit qpi_devices[int unsigned];
+  bit observed_qe[int unsigned];
   byte unsigned qpi_parameter[int unsigned];
   int address_count;
   // Bank writes can be ignored by a busy or locked peer. Only readback
@@ -241,6 +248,7 @@ class spi_monitor extends uvm_monitor;
       nor_reset_ready_at[device]=$realtime+cfg.monitor_nor_reset_recovery[device];
       observed_four_byte[device]=cfg.monitor_nor_reset_four_byte[device];
       observed_bank[device]=0;
+      observed_qe.delete(device);
       qpi_devices.delete(device); qpi_parameter.delete(device); qpi_wrap.delete(device);
       quad_next.delete(device); quad_wrap.delete(device);
     end
@@ -254,6 +262,25 @@ class spi_monitor extends uvm_monitor;
     op=frame.words.size()?frame.words[0][7:0]:'x;
     if(observe_nor_reset(device,op)) return;
     if(!frame.words.size()) return;
+    if(cfg.monitor_nor_qe.exists(device) && cfg.monitor_nor_qe[device] && !frame.opcode_omitted) begin
+      if(!frame.qpi && op===8'h31) observed_qe.delete(device);
+      if(op===8'h35) begin
+        if(frame.malformed || position || frame.returned.size()<2 ||
+           $isunknown(frame.returned[1])) begin
+          frame.malformed=1; frame.reason="Incomplete or unknown NOR status register 2";
+          observed_qe.delete(device);
+        end else begin
+          frame.nor_sr2_valid=1; frame.nor_sr2=frame.returned[1];
+          observed_qe[device]=frame.nor_sr2[1];
+        end
+        return;
+      end
+      if(!frame.qpi && op===8'h38 &&
+         (!observed_qe.exists(device) || !observed_qe[device])) begin
+        frame.malformed=1; frame.reason="QPI entry without observed Quad Enable";
+        return;
+      end
+    end
     if(identity_layout.result_bytes) begin
       int first_result;
       first_result=identity_layout.header_bytes;
@@ -371,7 +398,7 @@ class spi_monitor extends uvm_monitor;
   endfunction
 
   function void flush_decoder();
-    observed_bank.delete(); observed_four_byte.delete();
+    observed_bank.delete(); observed_four_byte.delete(); observed_qe.delete();
     nor_reset_armed.delete(); nor_reset_ready_at.delete();
     quad_next.delete(); quad_wrap.delete();
     qpi_devices.delete(); qpi_parameter.delete(); qpi_wrap.delete();

@@ -77,6 +77,10 @@ interface spi_responder_if  (
   bit bank_enabled,bank_needs_wren;
   byte unsigned current_bank,bank_write_opcode,bank_read_opcode;
   bit quad_io_enabled,quad_dummy_complete,qpi_mode,frame_qpi;
+  bit qe_profile,qe_value,qe_nv,qe_volatile_wren,frame_qe;
+  bit qe_pending,qe_next,qe_write_nv;
+  time qe_nv_delay,qe_volatile_delay;
+  realtime qe_ready_at;
   byte unsigned qpi_parameter;
   int unsigned qpi_wrap_length=8;
   byte unsigned quad_io_next;
@@ -86,6 +90,32 @@ interface spi_responder_if  (
     if(running) return 0;
     quad_io_enabled=1;
     return 1;
+  endfunction
+
+  function automatic bit enable_quad_status(input bit default_qe=0,
+      input time nv_delay=1ms,volatile_delay=100ns);
+    if(running) return 0;
+    quad_io_enabled=1;
+    qe_profile=1; qe_value=default_qe; qe_nv=default_qe;
+    qe_nv_delay=nv_delay; qe_volatile_delay=volatile_delay;
+    return 1;
+  endfunction
+
+  function automatic bit qe_blocks(input logic [7:0] op);
+    return qe_profile && !frame_qe &&
+           op inside {8'h32,8'h34,8'h38,8'h3e,8'h6b,8'h6c,8'h77,8'h94,8'he3,8'he7,8'heb,8'hec};
+  endfunction
+
+  function automatic void finish_qe();
+    if(!qe_pending || $realtime<qe_ready_at) return;
+    qe_value=qe_next;
+    if(qe_write_nv) begin qe_nv=qe_next; write_enabled=0; end
+    qe_pending=0;
+  endfunction
+
+  function automatic void reset_qe();
+    if(qe_pending && qe_write_nv) busy_until=0;
+    qe_pending=0; qe_volatile_wren=0; qe_value=qe_nv;
   endfunction
 
   function automatic bit quad_io_config_valid();
@@ -281,6 +311,7 @@ interface spi_responder_if  (
   endfunction
   function automatic void finish_array();
     longint unsigned remove_keys[$];
+    finish_qe();
     if(!pending_array || suspended || $realtime<busy_until) return;
     if(pending_erase) begin
       foreach(storage[k]) if(k>=pending_base && k-pending_base<pending_span)
@@ -435,6 +466,7 @@ interface spi_responder_if  (
     int index;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
+    if(qe_profile && tr.data[0][7:0]===8'h35) return {6'b0,qe_value,1'b0};
     if(nor_identification_enabled && !tr.opcode_omitted) begin
       identity=nor_id_layout(tr.data[0][7:0],frame_qpi);
       if(identity.result_bytes) begin
@@ -532,6 +564,7 @@ interface spi_responder_if  (
     if(op==8'h66) begin nor_reset_armed=1; return 1; end
 
     cancel_array();
+    reset_qe();
     write_enabled=0; current_bank=0;
     four_byte=nor_reset_default_four_byte;
     if(geometry!=null && geometry.address_mode inside {0,2})
@@ -561,6 +594,34 @@ interface spi_responder_if  (
     from_4bait=geometry!=null && geometry.four_byte_ptr!=0;
     dedicated_erase=0;
     if(power_handles(tr,op)) return;
+    if(qe_profile && !tr.opcode_omitted) begin
+      case(op)
+        8'h35: return;
+        8'h50: begin
+          if(frame_partial || tr.data.size()!=1 || frame_busy || suspended || qe_pending)
+            tr.code[12]=1;
+          else qe_volatile_wren=1;
+          return;
+        end
+        8'h31: begin
+          if(frame_partial || tr.data.size()!=2 || $isunknown(tr.data[1][7:0]) ||
+             frame_busy || suspended || frame_qpi || qe_pending ||
+             (!write_enabled && !qe_volatile_wren)) begin
+            tr.code[12]=1;
+          end else begin
+            qe_pending=1; qe_next=tr.data[1][1]; qe_write_nv=!qe_volatile_wren;
+            qe_ready_at=$realtime+(qe_write_nv?qe_nv_delay:qe_volatile_delay);
+            if(qe_write_nv) busy_until=qe_ready_at;
+            finish_qe();
+          end
+          qe_volatile_wren=0;
+          return;
+        end
+        8'h04,8'h06: qe_volatile_wren=0;
+        default: ;
+      endcase
+    end
+    if(qe_blocks(op)) begin tr.code[12]=1; return; end
     if(nor_identification_enabled && !tr.opcode_omitted) begin
       identity=nor_id_layout(op,frame_qpi);
       if(identity.result_bytes) begin
@@ -890,6 +951,7 @@ interface spi_responder_if  (
     if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes ||
                          nor_reset_enabled || nor_identification_enabled)) begin
       finish_array();
+      frame_qe=qe_value;
       quad_dummy_complete=0;
       frame_partial=0; frame_power=power_state();
       frame_busy=pending_array || suspended || $realtime<busy_until;
@@ -937,6 +999,7 @@ interface spi_responder_if  (
                 io_timing=geometry.io_timing[q.data[0][7:0]];
               decode_op=dedicated?spi_service_types::nor_4byte_base_opcode(q.data[0][7:0]):q.data[0][7:0];
               turnaround=1+address_bytes(q.data[0][7:0]);
+              if(qe_profile && q.data[0][7:0] inside {8'h05,8'h35}) turnaround=1;
               dummy_edges=(decode_op inside {8'h0b,8'h6b,8'h5a} ||
                            (dedicated && decode_op===8'h3b))?16:0;
               if(sfdp_io) dummy_edges=2*io_timing.wait_clocks;
@@ -1008,7 +1071,8 @@ interface spi_responder_if  (
             if(flash_enabled && quad_io_enabled && (!phase_no || quad_wrap ||
                (quad_read && (phase_no<turnaround || !quad_io_aligned(q.data[0][7:0],quad_origin(q)) ||
                               (frame_busy && !suspended))))) dq_oe=0;
-            else if(frame_qpi && !(qpi_read || quad_read || q.data[0][7:0]===8'h05))
+            else if(frame_qpi && !(qpi_read || quad_read || q.data[0][7:0]===8'h05 ||
+                                   (qe_profile && q.data[0][7:0]===8'h35)))
               dq_oe=0;
             else if(!frame_qpi && flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
@@ -1028,6 +1092,8 @@ interface spi_responder_if  (
             if(identity.result_bytes)
               dq_oe=nor_identity_driven(q,identity,phase_no) ? (lanes==1?2:(1<<lanes)-1) : 0;
             else if(!phase_no && nor_identification_enabled) dq_oe=0;
+            if(qe_profile && phase_no &&
+               (qe_blocks(q.data[0][7:0]) || (q.data[0][7:0] inside {8'h31,8'h50}))) dq_oe=0;
             if(nor_reset_enabled && (frame_reset_busy || !phase_no ||
                (q.data[0][7:0] inside {8'h66,8'h99}))) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
@@ -1055,6 +1121,13 @@ interface spi_responder_if  (
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
+    if(qe_profile) begin
+      byte unsigned reserved[3]='{8'h31,8'h35,8'h50};
+      foreach(reserved[i])
+        if(nor_reset_opcode_conflict(reserved[i])) $fatal(1,"NOR Quad status opcode conflict");
+      foreach(aliases[op])
+        if(aliases[op] inside {8'h31,8'h35,8'h50}) $fatal(1,"NOR Quad status cannot be an alias target");
+    end
     if(nor_reset_enabled) begin
       if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}) ||
          nor_reset_opcode_conflict(8'h66) || nor_reset_opcode_conflict(8'h99))
@@ -1100,6 +1173,8 @@ interface spi_responder_if  (
       protection_value=protection_reset;
       protection_frozen=|(protection_reset & freeze_mask);
       protection_error=0; rejected_protection_writes=0;
+      finish_qe();
+      reset_qe();
       if(pending_array) cancel_array();
       launch_count=0;
       reset_epoch++;

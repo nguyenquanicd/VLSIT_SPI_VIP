@@ -114,7 +114,8 @@ task automatic nor_frame(input bit [1:0] mode,input logic [7:0] header[$],
   qpi=qpi_enabled.exists(selected_device);
   status=1;
   if(quad_io_next.exists(selected_device)) return;
-  if(qpi && (!header.size() || !spi_service_types::qpi_basic_opcode(header[0]))) return;
+  if(qpi && (!header.size() ||
+     !(spi_service_types::qpi_basic_opcode(header[0]) || (rd && header[0]===8'h35)))) return;
   cmd.lanes=qpi?4:1; cmd.bytes=header; plan.push_back(cmd);
   if(payload.size()) begin
     data_phase.read_en=rd; data_phase.lanes=qpi?4:lanes;
@@ -183,8 +184,9 @@ endtask
 
 task automatic nor_qpi_control(input bit [1:0] mode,input byte unsigned opcode,
     input logic [7:0] parameters,output int status,
-    input int unsigned setup_extra=0,hold_extra=0);
+    input int unsigned setup_extra=0,hold_extra=0,input bit check_qe=0);
   phase_t cmd,plan[$];
+  logic [7:0] sr2;
   int unsigned device,epoch;
   bit qpi;
   status=1; device=selected_device; epoch=quad_reset_epoch;
@@ -192,6 +194,11 @@ task automatic nor_qpi_control(input bit [1:0] mode,input byte unsigned opcode,
   if(rst_n!==1 || !(mode inside {0,3}) || quad_io_next.exists(device)) return;
   if(qpi ? !(opcode inside {8'hff,8'hc0}) : opcode!=8'h38) return;
   if(opcode==8'hc0 && $isunknown(parameters)) return;
+  if(check_qe && opcode==8'h38) begin
+    nor_wait(mode,1,status); if(status) return;
+    nor_read_quad_status(mode,sr2,status); if(status) return;
+    if(sr2[1]!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=4; return; end
+  end
   cmd.lanes=qpi?4:1; cmd.dummy_edges=0; cmd.bytes='{opcode};
   if(opcode==8'hc0) cmd.bytes.push_back(parameters);
   plan.push_back(cmd);
@@ -203,6 +210,43 @@ task automatic nor_qpi_control(input bit [1:0] mode,input byte unsigned opcode,
     8'hc0: qpi_parameter[device]=parameters;
     default: ;
   endcase
+endtask
+
+task automatic nor_read_quad_status(input bit [1:0] mode,
+    output logic [7:0] sr2,output int status);
+  logic [7:0] payload[$];
+  sr2='x; status=1;
+  if(rst_n!==1 || !(mode inside {0,3})) return;
+  payload='{0};
+  nor_frame(mode,'{8'h35},1,1,0,payload,status);
+  if(status) return;
+  sr2=payload[0];
+  if($isunknown(sr2)) status=4;
+endtask
+
+task automatic nor_set_qe(input bit [1:0] mode,input bit value,volatile_write,
+    input time refresh_time,input int unsigned polls,
+    output logic [7:0] sr2,output int status);
+  logic [7:0] payload[$],empty[$];
+  int unsigned device,epoch;
+  sr2='x; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || qpi_enabled.exists(device) || !polls) return;
+  nor_wait(mode,polls,status); if(status) return;
+  nor_read_quad_status(mode,sr2,status); if(status) return;
+  if(volatile_write) begin
+    nor_frame(mode,'{8'h04},0,1,0,empty,status); if(status) return;
+    nor_frame(mode,'{8'h50},0,1,0,empty,status);
+  end else nor_frame(mode,'{8'h06},0,1,0,empty,status);
+  if(status) return;
+  payload='{sr2};
+  payload[0][1]=value;
+  nor_frame(mode,'{8'h31},0,1,0,payload,status); if(status) return;
+  if(volatile_write && refresh_time) #(refresh_time);
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  nor_wait(mode,polls,status); if(status) return;
+  nor_read_quad_status(mode,sr2,status);
+  if(!status && sr2[1]!==value) status=4;
 endtask
 
 task automatic nor_read_identity(input bit [1:0] mode,input logic [7:0] opcode,

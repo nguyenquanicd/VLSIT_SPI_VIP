@@ -2,6 +2,8 @@
 
 The optional W25Q128FV-style responder profile uses SDR, MSB-first addressing and clock mode 0 or 3. Enable it using `enable_quad_io()` before serving traffic. This opts into the part's enabled-QE digital behavior.
 
+Use the [Quad Enable status profile](quad_status.md) when the test needs to exercise QE readback, writes and QPI admission explicitly.
+
 ## QPI
 
 Use `nor_qpi_control()` with 38h to enter QPI from the single-lane command transport, and FFh to leave QPI. The controller sends the exit opcode and all QPI instruction, address and data fields over four lanes. The responder applies valid mode commands at CS release. Reset returns the VIP interfaces to single-lane instructions. Terminate any continuous read before changing QPI mode or setting read parameters.
