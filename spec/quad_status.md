@@ -26,3 +26,25 @@ For checked QPI entry, set `p_check_qe=1` on `spi_nor_quad_io_seq`, or pass the 
 The profile models digital QE behavior. SR2 protection and lock bits, alternate encodings and physical pin functions require separate part configuration. Runtime qualification remains NOT_RUN.
 
 [Winbond W25Q128FV datasheet, QE definition and status instructions](https://files.waveshare.com/upload/4/46/W25Q128fv.pdf#page=20)
+
+## SFDP Quad Enable Requirements
+
+After SFDP discovery, use `nor_set_sfdp_qe` or `spi_nor_sfdp_qe_seq` to select the nonvolatile Quad Enable procedure from BFPT DWORD 15. The controller preserves other status bits, checks WEL and polls BUSY. On encodings with a read command it confirms the QE bit after the update. An absent DWORD 15 or reserved encoding returns status 1 before traffic. A device advertising `000b` needs no write.
+
+| BFPT QER | QE bit | Read used for QE | Write |
+| --- | --- | --- | --- |
+| 000b | None | None | None |
+| 001b | SR2 bit 1 | No SR2 read specified | 01h with SR1 and SR2 |
+| 010b | SR1 bit 6 | 05h | 01h with SR1 |
+| 011b | SR2 bit 7 | 3Fh | 3Eh with SR2 |
+| 100b | SR2 bit 1 | No SR2 read specified | 01h with SR1 and SR2 |
+| 101b | SR2 bit 1 | 35h | 01h with SR1 and SR2 |
+| 110b | SR2 bit 1 | 35h | 31h with SR2 |
+
+For `001b` and `100b`, supply the current SR2 image as `sr2_shadow` or `p_sr2_shadow`. The controller can confirm that WEL cleared after the write, and `observed_qe` remains unknown because this procedure has no SR2 readback. For readable profiles, status 4 includes an unknown status or a QE mismatch. This service uses one controller grant for the read-modify-write operation.
+
+On the responder, call `enable_bfpt_quad_status(sr1, sr2, sr3, write_delay)` after applying its SFDP image. The configured fields seed the nonvolatile status image. BUSY and WEL in SR1 come from the live device state. The responder commits status writes after `write_delay`. Reset cancels unfinished writes and reloads the retained QE state. A one-byte write to 01h clears SR2 in the `001b` profile and preserves it in `100b`. Encoding `110b` also exposes SR3 through 15h. Select the BFPT or Winbond-style status profile per responder, and use a geometry without conflicting status and array opcodes.
+
+Call `set_sfdp_qer(device, geometry)` on the passive monitor configuration to derive QE observations from the advertised read opcode and mask. Readable SR2 paths populate `nor_sr2` and `nor_sr2_valid`. A status write invalidates the previous QE observation until the next readable status sample.
+
+[JESD216 QER encoding reference in Linux SPI NOR](https://raw.githubusercontent.com/torvalds/linux/master/drivers/mtd/spi-nor/sfdp.h)

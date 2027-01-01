@@ -19,6 +19,11 @@ class spi_cfg extends uvm_object;
   int unsigned monitor_lanes=1;
   // Automatic decoding is used only when no explicit plan is installed.
   bit monitor_nor,monitor_four_byte,monitor_dedicated_4byte,monitor_bfpt_io;
+  spi_service_types::nor_qer_t monitor_bfpt_qer[int unsigned];
+  function void set_sfdp_qer(input int unsigned device,input spi_service_types::nor_geometry map);
+    monitor_bfpt_qer.delete(device);
+    if(map!=null && map.qer.supported) monitor_bfpt_qer[device]=map.qer;
+  endfunction
   bit monitor_4bait_erase[bit [39:0]];
   spi_service_types::nor_io_t monitor_io_timing[bit [39:0]];
   bit monitor_4bait_quad_program[int unsigned];

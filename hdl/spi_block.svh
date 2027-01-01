@@ -249,6 +249,70 @@ task automatic nor_set_qe(input bit [1:0] mode,input bit value,volatile_write,
   if(!status && sr2[1]!==value) status=4;
 endtask
 
+// Use the BFPT-selected nonvolatile QE procedure. A write-only SR2 needs a caller image.
+task automatic nor_set_sfdp_qe(input bit [1:0] mode,input bit value,
+    input int unsigned polls,output logic observed_qe,output int status,
+    input logic [7:0] sr2_shadow='x);
+  spi_service_types::nor_geometry device_map;
+  spi_service_types::nor_qer_t layout;
+  logic [7:0] payload[$],empty[$],sr1,sr2,read_op;
+  int unsigned device,epoch;
+  observed_qe='x; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || !polls || qpi_enabled.exists(device) ||
+     quad_io_next.exists(device)) return;
+  device_map=get_device_geometry(device);
+  if(device_map==null || !device_map.qer.supported) return;
+  layout=device_map.qer;
+  if(!layout.write_bytes) begin observed_qe=1; status=0; return; end
+  if(!layout.qe_in_sr1 && !layout.read_sr2 && $isunknown(sr2_shadow)) return;
+  nor_wait(mode,polls,status); if(status) return;
+  if(layout.qe_in_sr1 || layout.write_bytes==2) begin
+    payload='{0};
+    nor_frame(mode,'{8'h05},1,1,0,payload,status); if(status) return;
+    sr1=payload[0];
+    if($isunknown(sr1)) begin status=4; return; end
+  end
+  if(layout.read_sr2) begin
+    payload='{0};
+    nor_frame(mode,'{layout.read_sr2},1,1,0,payload,status); if(status) return;
+    sr2=payload[0];
+    if($isunknown(sr2)) begin status=4; return; end
+  end else sr2=sr2_shadow;
+  if(layout.qe_in_sr1) begin
+    observed_qe=|(sr1 & layout.qe_mask);
+    payload='{(sr1 & ~layout.qe_mask) | (value ? layout.qe_mask : 8'h00)};
+  end else begin
+    if(layout.read_sr2) observed_qe=|(sr2 & layout.qe_mask);
+    sr2=(sr2 & ~layout.qe_mask) | (value ? layout.qe_mask : 8'h00);
+    payload='{sr2};
+    if(layout.write_bytes==2) payload.push_front(sr1);
+  end
+  if(observed_qe===value) return;
+  observed_qe='x;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+  begin
+    logic [7:0] wel_sample[$];
+    wel_sample='{0};
+    nor_frame(mode,'{8'h05},1,1,0,wel_sample,status); if(status) return;
+    if(wel_sample[0][1]!==1'b1) begin status=4; return; end
+  end
+  nor_frame(mode,'{layout.write_op},0,1,0,payload,status); if(status) return;
+  nor_wait(mode,polls,status); if(status) return;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  read_op=layout.qe_in_sr1 ? 8'h05 : layout.read_sr2;
+  payload='{0};
+  if(!read_op) begin
+    nor_frame(mode,'{8'h05},1,1,0,payload,status);
+    if(!status && payload[0][1]!==1'b0) status=4;
+    return;
+  end
+  nor_frame(mode,'{read_op},1,1,0,payload,status); if(status) return;
+  observed_qe=|(payload[0] & layout.qe_mask);
+  if($isunknown(payload[0]) || observed_qe!==value) status=4;
+endtask
+
 task automatic nor_read_identity(input bit [1:0] mode,input logic [7:0] opcode,
     output logic [63:0] identity,output int unsigned length,output int status);
   spi_service_types::nor_id_layout_t shape;

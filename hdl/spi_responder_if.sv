@@ -82,6 +82,9 @@ interface spi_responder_if  (
   bit qe_pending,qe_next,qe_write_nv;
   time qe_nv_delay,qe_volatile_delay;
   realtime qe_ready_at;
+  bit bfpt_qer_enabled;
+  spi_service_types::nor_qer_t bfpt_qer;
+  logic [7:0] qer_sr1,qer_sr2,qer_sr3,qer_next_sr1,qer_next_sr2;
   byte unsigned qpi_parameter;
   int unsigned qpi_wrap_length=8;
   byte unsigned quad_io_next;
@@ -95,11 +98,35 @@ interface spi_responder_if  (
 
   function automatic bit enable_quad_status(input bit default_qe=0,
       input time nv_delay=1ms,volatile_delay=100ns);
-    if(running) return 0;
+    if(running || bfpt_qer_enabled) return 0;
     quad_io_enabled=1;
     qe_profile=1; qe_value=default_qe; qe_nv=default_qe;
     qe_nv_delay=nv_delay; qe_volatile_delay=volatile_delay;
     return 1;
+  endfunction
+
+  function automatic bit enable_bfpt_quad_status(input logic [7:0] sr1=0,sr2=0,sr3=0,
+      input time write_delay=1ms);
+    if(running || qe_profile || bfpt_qer_enabled || geometry==null ||
+       !geometry.qer.supported || $isunknown({sr1,sr2,sr3,write_delay})) return 0;
+    bfpt_qer_enabled=1;
+    bfpt_qer=geometry.qer;
+    qe_profile=bfpt_qer.write_bytes!=0;
+    qer_sr1=sr1 & 8'hfc; qer_sr2=sr2; qer_sr3=sr3;
+    qe_value=!qe_profile || |((bfpt_qer.qe_in_sr1 ? sr1 : sr2) & bfpt_qer.qe_mask);
+    qe_nv=qe_value;
+    qe_nv_delay=write_delay;
+    return 1;
+  endfunction
+
+  function automatic bit bfpt_status_read(input logic [7:0] op);
+    return bfpt_qer_enabled && (op===8'h05 ||
+           (bfpt_qer.read_sr2!=0 && op===bfpt_qer.read_sr2) ||
+           (bfpt_qer.read_sr3!=0 && op===bfpt_qer.read_sr3));
+  endfunction
+
+  function automatic bit bfpt_status_write(input logic [7:0] op);
+    return bfpt_qer_enabled && bfpt_qer.write_bytes!=0 && op===bfpt_qer.write_op;
   endfunction
 
   function automatic bit qe_blocks(input logic [7:0] op);
@@ -110,7 +137,10 @@ interface spi_responder_if  (
   function automatic void finish_qe();
     if(!qe_pending || $realtime<qe_ready_at) return;
     qe_value=qe_next;
-    if(qe_write_nv) begin qe_nv=qe_next; write_enabled=0; end
+    if(qe_write_nv) begin
+      qe_nv=qe_next; write_enabled=0;
+      if(bfpt_qer_enabled) begin qer_sr1=qer_next_sr1; qer_sr2=qer_next_sr2; end
+    end
     qe_pending=0;
   endfunction
 
@@ -483,7 +513,12 @@ interface spi_responder_if  (
     int index;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
-    if(qe_profile && tr.data[0][7:0]===8'h35) return {6'b0,qe_value,1'b0};
+    if(bfpt_status_read(tr.data[0][7:0])) begin
+      if(tr.data[0][7:0]===8'h05) return {qer_sr1[7:2],write_enabled,$realtime<busy_until};
+      if(tr.data[0][7:0]===bfpt_qer.read_sr2) return qer_sr2;
+      return qer_sr3;
+    end
+    if(qe_profile && !bfpt_qer_enabled && tr.data[0][7:0]===8'h35) return {6'b0,qe_value,1'b0};
     if(nor_identification_enabled && !tr.opcode_omitted) begin
       identity=nor_id_layout(tr.data[0][7:0],frame_qpi);
       if(identity.result_bytes) begin
@@ -616,7 +651,27 @@ interface spi_responder_if  (
     from_4bait=geometry!=null && geometry.four_byte_ptr!=0;
     dedicated_erase=0;
     if(power_handles(tr,op)) return;
-    if(qe_profile && !tr.opcode_omitted) begin
+    if(bfpt_status_read(op) && !tr.opcode_omitted) return;
+    if(bfpt_status_write(op) && !tr.opcode_omitted) begin
+      if(frame_partial || frame_busy || suspended || frame_qpi || qe_pending || !write_enabled ||
+         (tr.data.size()!=1+int'(bfpt_qer.write_bytes) &&
+          !(op==8'h01 && tr.data.size()==2))) begin tr.code[12]=1; return; end
+      for(int i=1;i<tr.data.size();i++)
+        if($isunknown(tr.data[i][7:0])) begin tr.code[12]=1; return; end
+      qer_next_sr1=qer_sr1; qer_next_sr2=qer_sr2;
+      if(op==8'h01) begin
+        qer_next_sr1=tr.data[1][7:0] & 8'hfc;
+        if(tr.data.size()==3) qer_next_sr2=tr.data[2][7:0];
+        else if(bfpt_qer.clear_sr2_on_short_write) qer_next_sr2=0;
+      end else qer_next_sr2=tr.data[1][7:0];
+      qe_next=|((bfpt_qer.qe_in_sr1 ? qer_next_sr1 : qer_next_sr2) & bfpt_qer.qe_mask);
+      qe_pending=1; qe_write_nv=1;
+      qe_ready_at=$realtime+qe_nv_delay;
+      busy_until=qe_ready_at;
+      finish_qe();
+      return;
+    end
+    if(qe_profile && !bfpt_qer_enabled && !tr.opcode_omitted) begin
       case(op)
         8'h35: return;
         8'h50: begin
@@ -980,7 +1035,7 @@ interface spi_responder_if  (
     frame_qpi=flash_enabled && quad_io_enabled && qpi_mode;
     frame_reset_busy=nor_reset_enabled && $realtime<nor_reset_ready_at;
     if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes ||
-                         nor_reset_enabled || nor_identification_enabled || bfpt_io_enabled)) begin
+                         nor_reset_enabled || nor_identification_enabled || bfpt_io_enabled || bfpt_qer_enabled)) begin
       finish_array();
       frame_qe=qe_value;
       quad_dummy_complete=0;
@@ -1030,7 +1085,8 @@ interface spi_responder_if  (
                 io_timing=geometry.io_timing[q.data[0][7:0]];
               decode_op=dedicated?spi_service_types::nor_4byte_base_opcode(q.data[0][7:0]):q.data[0][7:0];
               turnaround=1+address_bytes(q.data[0][7:0]);
-              if(qe_profile && q.data[0][7:0] inside {8'h05,8'h35}) turnaround=1;
+              if(bfpt_status_read(q.data[0][7:0]) ||
+                 (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h05,8'h35})) turnaround=1;
               dummy_edges=(decode_op inside {8'h0b,8'h6b,8'h5a} ||
                            (dedicated && decode_op===8'h3b))?16:0;
               if(sfdp_io) dummy_edges=2*io_timing.wait_clocks;
@@ -1050,6 +1106,8 @@ interface spi_responder_if  (
                          quad_read?quad_io_dummy_edges(q.data[0][7:0]):0;
               lanes=quad_read?nor_mode_lanes(q.data[0][7:0],frame_qpi):4;
               double_rate=0;
+            end else if(phase_no && bfpt_status_read(q.data[0][7:0])) begin
+              turnaround=1; dummy_edges=0; double_rate=0;
             end else if(frame_qpi) begin
               turnaround=phase_no && q.data[0][7:0]===8'h05 ? 1:4;
               dummy_edges=qpi_read?qpi_dummy_edges(qpi_parameter,0):0;
@@ -1107,7 +1165,8 @@ interface spi_responder_if  (
                (quad_read && (phase_no<turnaround || !quad_io_aligned(q.data[0][7:0],quad_origin(q)) ||
                               (frame_busy && !suspended))))) dq_oe=0;
             else if(frame_qpi && !(qpi_read || quad_read || q.data[0][7:0]===8'h05 ||
-                                   (qe_profile && q.data[0][7:0]===8'h35)))
+                                   bfpt_status_read(q.data[0][7:0]) ||
+                                   (qe_profile && !bfpt_qer_enabled && q.data[0][7:0]===8'h35)))
               dq_oe=0;
             else if(!frame_qpi && flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
@@ -1127,8 +1186,8 @@ interface spi_responder_if  (
             if(identity.result_bytes)
               dq_oe=nor_identity_driven(q,identity,phase_no) ? (lanes==1?2:(1<<lanes)-1) : 0;
             else if(!phase_no && nor_identification_enabled) dq_oe=0;
-            if(qe_profile && phase_no &&
-               (qe_blocks(q.data[0][7:0]) || (q.data[0][7:0] inside {8'h31,8'h50}))) dq_oe=0;
+            if(phase_no && (qe_blocks(q.data[0][7:0]) || bfpt_status_write(q.data[0][7:0]) ||
+               (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h31,8'h50}))) dq_oe=0;
             if(nor_reset_enabled && (frame_reset_busy || !phase_no ||
                (q.data[0][7:0] inside {8'h66,8'h99}))) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
@@ -1156,7 +1215,20 @@ interface spi_responder_if  (
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
-    if(qe_profile) begin
+    if(bfpt_qer_enabled) begin
+      if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}) ||
+         geometry==null || geometry.qer!=bfpt_qer)
+        $fatal(1,"Invalid BFPT Quad Enable profile");
+      for(int i=1;i<256;i++) begin
+        byte unsigned op;
+        op=8'(i);
+        if(!bfpt_status_read(op) && !bfpt_status_write(op)) continue;
+        if(nor_reset_opcode_conflict(op)) $fatal(1,"BFPT Quad Enable opcode conflict");
+      end
+      foreach(aliases[op])
+        if(bfpt_status_read(aliases[op]) || bfpt_status_write(aliases[op]))
+          $fatal(1,"BFPT Quad Enable cannot be an alias target");
+    end else if(qe_profile) begin
       byte unsigned reserved[3]='{8'h31,8'h35,8'h50};
       foreach(reserved[i])
         if(nor_reset_opcode_conflict(reserved[i])) $fatal(1,"NOR Quad status opcode conflict");

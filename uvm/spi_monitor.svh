@@ -262,7 +262,29 @@ class spi_monitor extends uvm_monitor;
     op=frame.words.size()?frame.words[0][7:0]:'x;
     if(observe_nor_reset(device,op)) return;
     if(!frame.words.size()) return;
-    if(cfg.monitor_nor_qe.exists(device) && cfg.monitor_nor_qe[device] && !frame.opcode_omitted) begin
+    if(cfg.monitor_bfpt_qer.exists(device) && !frame.opcode_omitted) begin
+      spi_service_types::nor_qer_t qer;
+      logic [7:0] qe_read_op;
+      qer=cfg.monitor_bfpt_qer[device];
+      qe_read_op=qer.qe_in_sr1 ? 8'h05 : qer.read_sr2;
+      if(!qer.write_bytes) observed_qe[device]=1;
+      else if(!frame.qpi && op===qer.write_op) observed_qe.delete(device);
+      if(qe_read_op && op===qe_read_op) begin
+        if(frame.malformed || position || frame.returned.size()<2 || $isunknown(frame.returned[1])) begin
+          observed_qe.delete(device);
+          frame.malformed=1; frame.reason="Incomplete or unknown BFPT Quad Enable status";
+        end else begin
+          observed_qe[device]=|(frame.returned[1][7:0] & qer.qe_mask);
+          if(!qer.qe_in_sr1) begin frame.nor_sr2_valid=1; frame.nor_sr2=frame.returned[1][7:0]; end
+        end
+        return;
+      end
+      if(!frame.qpi && op===8'h38 && qe_read_op &&
+         (!observed_qe.exists(device) || !observed_qe[device])) begin
+        frame.malformed=1; frame.reason="QPI entry without observed Quad Enable";
+        return;
+      end
+    end else if(cfg.monitor_nor_qe.exists(device) && cfg.monitor_nor_qe[device] && !frame.opcode_omitted) begin
       if(!frame.qpi && op===8'h31) observed_qe.delete(device);
       if(op===8'h35) begin
         if(frame.malformed || position || frame.returned.size()<2 ||

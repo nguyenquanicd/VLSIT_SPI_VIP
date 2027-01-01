@@ -952,6 +952,28 @@ class spi_nor_quad_status_cmd extends spi_service_item;
 endclass
 typedef spi_service_seq #(spi_nor_quad_status_cmd) spi_nor_quad_status_seq;
 
+class spi_nor_sfdp_qe_cmd extends spi_service_item;
+  bit [1:0] p_mode;
+  bit p_qe=1;
+  int unsigned p_polls=65536;
+  logic [7:0] p_sr2_shadow='x;
+  logic p_observed_qe;
+  `uvm_object_utils_begin(spi_nor_sfdp_qe_cmd)
+    `uvm_field_int(p_mode,UVM_DEFAULT)
+    `uvm_field_int(p_qe,UVM_DEFAULT)
+    `uvm_field_int(p_polls,UVM_DEFAULT)
+    `uvm_field_int(p_sr2_shadow,UVM_DEFAULT)
+    `uvm_field_int(p_observed_qe,UVM_DEFAULT)
+  `uvm_object_utils_end
+  function new(string name="spi_nor_sfdp_qe_cmd"); super.new(name); endfunction
+  virtual task execute(virtual spi_if bus);
+    int rc;
+    bus.nor_set_sfdp_qe(p_mode,p_qe,p_polls,p_observed_qe,rc,p_sr2_shadow);
+    status=rc;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_sfdp_qe_cmd) spi_nor_sfdp_qe_seq;
+
 class spi_nor_reset_cmd extends spi_service_item;
   `uvm_object_utils(spi_nor_reset_cmd)
   bit [1:0] p_mode=0;

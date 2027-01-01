@@ -63,6 +63,26 @@ function automatic bit nor_bfpt_io_opcode(input logic [7:0] op);
   return op inside {8'h3b,8'h6b,8'hbb,8'heb};
 endfunction
 
+typedef struct packed {
+  bit supported;
+  bit [7:0] write_op,read_sr2,read_sr3,qe_mask;
+  bit [1:0] write_bytes;
+  bit qe_in_sr1,clear_sr2_on_short_write;
+} nor_qer_t;
+
+function automatic nor_qer_t nor_qer_layout(input bit [2:0] encoding);
+  case(encoding)
+    0: return '{1,8'h00,8'h00,8'h00,8'h00,2'd0,0,0};
+    1: return '{1,8'h01,8'h00,8'h00,8'h02,2'd2,0,1};
+    2: return '{1,8'h01,8'h00,8'h00,8'h40,2'd1,1,0};
+    3: return '{1,8'h3e,8'h3f,8'h00,8'h80,2'd1,0,0};
+    4: return '{1,8'h01,8'h00,8'h00,8'h02,2'd2,0,0};
+    5: return '{1,8'h01,8'h35,8'h00,8'h02,2'd2,0,0};
+    6: return '{1,8'h31,8'h35,8'h15,8'h02,2'd1,0,0};
+    default: return '0;
+  endcase
+endfunction
+
 function automatic int unsigned nor_sfdp_address_lanes(input logic [7:0] op);
   case(op)
     8'hbb,8'hbc: return 2;
@@ -219,6 +239,7 @@ class nor_geometry;
   byte unsigned four_byte_opcode[4];
   int unsigned four_byte_sizes[byte unsigned];
   nor_io_t io_timing[byte unsigned];
+  nor_qer_t qer;
   bit [1:0] address_mode;
   longint unsigned capacity;
   byte unsigned opcode[4],map_id;
@@ -322,6 +343,7 @@ class nor_geometry;
     if(image[basic+2][5] && image[basic+9]==8'heb)
       io_timing[8'heb]='{4,int'(image[basic+8][7:5]),int'(image[basic+8][4:0])};
     if(words>=11) page_bytes=1<<image[basic+40][7:4];
+    if(words>=15) qer=nor_qer_layout(image[basic+58][6:4]);
     if(!page_bytes || page_bytes>capacity) return 0;
     for(int i=0;i<4;i++) begin
       int unsigned exponent;
