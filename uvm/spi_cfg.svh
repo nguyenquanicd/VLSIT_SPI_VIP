@@ -19,6 +19,15 @@ class spi_cfg extends uvm_object;
   int unsigned monitor_lanes=1;
   // Automatic decoding is used only when no explicit plan is installed.
   bit monitor_nor,monitor_four_byte,monitor_dedicated_4byte;
+  bit monitor_4bait_erase[bit [39:0]];
+  function void set_4bait_erase(input int unsigned device,input spi_service_types::nor_geometry map);
+    bit [39:0] obsolete[$];
+    foreach(monitor_4bait_erase[key])
+      if(key[39:8]==device) obsolete.push_back(key);
+    foreach(obsolete[i]) monitor_4bait_erase.delete(obsolete[i]);
+    if(map!=null)
+      foreach(map.four_byte_sizes[op]) monitor_4bait_erase[{device,op}]=1;
+  endfunction
   bit monitor_quad_io[int unsigned]; // enabled device chip selects
   byte unsigned monitor_bank_read,monitor_bank_select,monitor_erase=8'h20;
   int unsigned drain_time_ns=0,decode_limit=200000;

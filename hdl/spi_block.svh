@@ -310,16 +310,23 @@ task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcod
   logic [7:0] header[$],check_bytes[$],empty[$];
   int unsigned lanes,span,dummy;
   bit reading;
+  spi_service_types::nor_geometry device_map;
   status=1;
   if(rst_n!==1 || !(mode inside {0,3}) || !polls || $isunknown(address) ||
-     qpi_enabled.exists(selected_device) || quad_io_next.exists(selected_device) ||
-     !spi_service_types::nor_dedicated_4byte(opcode)) return;
+     qpi_enabled.exists(selected_device) || quad_io_next.exists(selected_device)) return;
+  device_map=get_device_geometry(selected_device);
+  if(device_map!=null && device_map.four_byte_ptr) begin
+    if(!device_map.supports_4byte(opcode)) return;
+  end else if(!spi_service_types::nor_dedicated_4byte(opcode)) return;
   lanes=opcode inside {8'h34,8'h6c}?4:(opcode==8'h3c?2:1);
   dummy=opcode inside {8'h0c,8'h3c,8'h6c}?16:0;
   reading=opcode inside {8'h13,8'h0c,8'h3c,8'h6c};
-  span=opcode==8'h21?4096:(opcode==8'hdc?65536:0);
+  if(device_map!=null && device_map.four_byte_ptr)
+    span=device_map.four_byte_sizes.exists(opcode)?device_map.four_byte_sizes[opcode]:0;
+  else span=opcode==8'h21?4096:(opcode==8'hdc?65536:0);
   if(span) begin
     if(payload.size() || address%span) return;
+    if(device_map!=null && device_map.four_byte_ptr && !device_map.permits(address,opcode,1)) return;
   end else if(reading) begin
     if(!payload.size() || 64'(address)+payload.size()>64'h100000000) return;
   end else begin
@@ -341,8 +348,12 @@ task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcod
   if(flag_op) begin
     check_bytes='{8'h00};
     nor_frame(mode,'{flag_op},1,1,0,check_bytes,status);
-    if(!status && check_bytes[0][5:4]!==0) status=5;
+    if(status) return;
+    if(check_bytes[0][5:4]!==0) begin status=5; return; end
   end
+  check_bytes='{8'h00};
+  nor_frame(mode,'{8'h05},1,1,0,check_bytes,status);
+  if(!status && check_bytes[0][1:0]!==0) status=4;
 endtask
 
 // Launch on the currently selected bank without consuming the busy interval.
@@ -510,6 +521,8 @@ task automatic fetch_sfdp_tables(input bit [1:0] mode,
     fetch_sfdp(mode,candidate,candidate.map_ptr,4*candidate.map_words,status);
     if(status) return;
   end
+  if(candidate.four_byte_ptr)
+    fetch_sfdp(mode,candidate,candidate.four_byte_ptr,4*candidate.four_byte_words,status);
 endtask
 
 task automatic resolve_sfdp(input bit [1:0] mode,input bit automatic_reads,four_byte,
@@ -592,16 +605,22 @@ endtask
 // intersecting regions. No command runs until the entire plan fits.
 function automatic bit plan_erase(input bit [39:0] start_addr,input longint unsigned length,
     input bit four_byte,banked,input int unsigned max_commands,
-    output byte unsigned opcodes[$],output int unsigned spans[$]);
+    output byte unsigned opcodes[$],output int unsigned spans[$],input bit dedicated=0);
   longint unsigned cursor,window,remaining;
   byte unsigned ops[$];
-  int unsigned units[$];
+  int unsigned units[$],candidates[byte unsigned];
   spi_service_types::nor_geometry device_map;
   device_map=get_device_geometry(selected_device);
   opcodes.delete(); spans.delete();
   if(device_map==null || !length || !max_commands) return 0;
-  if((four_byte && device_map.address_mode==0) || (!four_byte && device_map.address_mode==2)) return 0;
-  window=four_byte?64'h100000000:64'h1000000;
+  if(dedicated) begin
+    if(banked || !device_map.four_byte_ptr) return 0;
+    candidates=device_map.four_byte_sizes;
+  end else begin
+    if((four_byte && device_map.address_mode==0) || (!four_byte && device_map.address_mode==2)) return 0;
+    candidates=device_map.sizes;
+  end
+  window=four_byte || dedicated?64'h100000000:64'h1000000;
   cursor=start_addr; remaining=length;
   if(cursor>=device_map.capacity || length>device_map.capacity-cursor ||
      cursor+length>window*(banked?256:1)) return 0;
@@ -610,11 +629,11 @@ function automatic bit plan_erase(input bit [39:0] start_addr,input longint unsi
     byte unsigned chosen;
     best=0;
     if(ops.size()>=max_commands) return 0;
-    foreach(device_map.sizes[op]) begin
+    foreach(candidates[op]) begin
       int unsigned size_bytes;
-      size_bytes=device_map.sizes[op];
+      size_bytes=candidates[op];
       if(size_bytes>best && size_bytes<=remaining && size_bytes<=window-cursor%window &&
-         device_map.permits(cursor,op)) begin
+         device_map.permits(cursor,op,dedicated)) begin
         best=size_bytes; chosen=op;
       end
     end
@@ -630,14 +649,16 @@ task automatic erase_range(input bit [1:0] mode,input bit four_byte,banked,
     input bit [39:0] start_addr,input longint unsigned length,
     input int unsigned max_commands,polls,input byte unsigned flag_op,input bit execute_plan,
     output byte unsigned opcodes[$],output int unsigned spans[$],
-    output longint unsigned completed,output int status);
+    output longint unsigned completed,output int status,input bit dedicated=0);
   logic [7:0] empty[$],flags[$];
   int unsigned done;
   longint unsigned cursor;
   completed=0; cursor=start_addr; status=1;
-  if(!plan_erase(start_addr,length,four_byte,banked,max_commands,opcodes,spans)) return;
+  if(!plan_erase(start_addr,length,four_byte,banked,max_commands,opcodes,spans,dedicated)) return;
   if(!execute_plan) begin status=0; return; end
   if(!polls || (banked && select_op==read_bank_op)) return;
+  if(dedicated && (!(mode inside {0,3}) || qpi_enabled.exists(selected_device) ||
+      quad_io_next.exists(selected_device))) return;
   foreach(opcodes[i]) begin
     if((banked && opcodes[i] inside {select_op,read_bank_op}) ||
        opcodes[i] inside {flag_op,8'h04,8'h05,8'h06,8'h60,8'hc7,8'h5a}) return;
@@ -648,7 +669,7 @@ task automatic erase_range(input bit [1:0] mode,input bit four_byte,banked,
                     cursor[39:0],2,0,0,spans[i],polls,opcodes[i],flag_op,empty,done,status);
       if(status) return;
     end else begin
-      nor_launch(mode,four_byte,cursor[31:0],1,0,spans[i],opcodes[i],empty,polls,status);
+      nor_launch(mode,four_byte || dedicated,cursor[31:0],1,0,spans[i],opcodes[i],empty,polls,status);
       if(status) return;
       nor_wait(mode,polls,status); if(status) return;
       if(flag_op) begin

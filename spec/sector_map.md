@@ -56,3 +56,7 @@ See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of
 ## Per-device NOR geometry
 
 See [Keep SPI NOR discovery and erase geometry separate per chip select](device_geometry.md). Runtime qualification remains NOT_RUN.
+
+## Dedicated four-byte erase planning
+
+See [SFDP 4BAIT](sfdp_4bait.md) to select four-byte erase opcodes using the same original erase slots and region masks.

@@ -513,6 +513,7 @@ class spi_erase_range_cmd extends spi_service_item;
   `uvm_object_utils(spi_erase_range_cmd)
   bit [1:0] p_mode; // input
   bit p_four_byte; // input
+  bit p_dedicated_4byte; // input
   bit p_banked; // input
   byte unsigned p_select_op; // input
   byte unsigned p_read_bank_op; // input
@@ -536,6 +537,7 @@ class spi_erase_range_cmd extends spi_service_item;
     super.do_copy(rhs);
     p_mode=src.p_mode;
     p_four_byte=src.p_four_byte;
+    p_dedicated_4byte=src.p_dedicated_4byte;
     p_banked=src.p_banked;
     p_select_op=src.p_select_op;
     p_read_bank_op=src.p_read_bank_op;
@@ -555,7 +557,7 @@ class spi_erase_range_cmd extends spi_service_item;
     spi_erase_range_cmd other;
     if(!$cast(other,rhs) || other==null) return 0;
     if(p_mode!==other.p_mode) return 0;
-    if(p_four_byte!==other.p_four_byte) return 0;
+    if(p_four_byte!==other.p_four_byte || p_dedicated_4byte!==other.p_dedicated_4byte) return 0;
     if(p_banked!==other.p_banked) return 0;
     if(p_select_op!==other.p_select_op) return 0;
     if(p_read_bank_op!==other.p_read_bank_op) return 0;
@@ -588,7 +590,7 @@ class spi_erase_range_cmd extends spi_service_item;
       p_opcodes,
       p_spans,
       p_completed,
-      p_status);
+      p_status,p_dedicated_4byte);
     status=p_status;
   endtask
 endclass

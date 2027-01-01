@@ -213,7 +213,8 @@ class spi_monitor extends uvm_monitor;
     if(frame.malformed) return;
     if(op===cfg.monitor_bank_read && frame.returned.size()>=2)
       observed_bank=frame.returned[1];
-    if(cfg.monitor_dedicated_4byte && !frame.qpi && spi_service_types::nor_dedicated_4byte(op)) begin
+    if(cfg.monitor_dedicated_4byte && !frame.qpi &&
+       (spi_service_types::nor_dedicated_4byte(op) || cfg.monitor_4bait_erase.exists({frame.selected_device,op}))) begin
       if(frame.words.size()<5 || dummy || position) begin
         frame.malformed=1; frame.reason="Incomplete dedicated four-byte NOR header"; return;
       end
@@ -458,7 +459,8 @@ class spi_monitor extends uvm_monitor;
     if(position==8) begin
       position=0; byte_index++;
       if(auto_nor && !frame.qpi && cfg.monitor_dedicated_4byte && byte_index==1 &&
-         spi_service_types::nor_dedicated_4byte(frame.words[0][7:0])) address_count=4;
+         (spi_service_types::nor_dedicated_4byte(frame.words[0][7:0]) ||
+          cfg.monitor_4bait_erase.exists({frame.selected_device,frame.words[0][7:0]}))) address_count=4;
       if(auto_nor && !frame.qpi && byte_index==1+address_count &&
          (frame.words[0][7:0] inside {8'h0b,8'h6b} ||
           (cfg.monitor_dedicated_4byte && frame.words[0][7:0] inside {8'h0c,8'h3c,8'h6c}))) begin

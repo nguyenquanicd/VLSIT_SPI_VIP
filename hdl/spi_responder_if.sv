@@ -183,10 +183,26 @@ interface spi_responder_if  (
   int unsigned erase_bytes[byte unsigned];
   spi_service_types::nor_geometry geometry;
   byte unsigned sfdp_samples[$];
+  function automatic bit dedicated_opcode_conflict(input byte unsigned op,
+      input spi_service_types::nor_geometry map);
+    return operations.exists(op) || aliases.exists(op) ||
+           (map==null?erase_bytes.exists(op):map.sizes.exists(op)) ||
+           op inside {flag_status_opcode,clear_flags_opcode} ||
+           (bank_enabled && op inside {bank_write_opcode,bank_read_opcode}) ||
+           (suspend_enabled && op inside {suspend_opcode,resume_opcode}) ||
+           (power_enabled && op inside {sleep_op,wake_op}) ||
+           (protection_enabled && op inside {protection_read_op,protection_write_op}) ||
+           (quad_io_enabled && (spi_service_types::nor_mode_lanes(op,0) ||
+            op inside {8'h38,8'h77})) || (depth_opcode && op==depth_opcode);
+  endfunction
+
   function automatic bit apply_sfdp();
     spi_service_types::nor_geometry candidate=new();
     candidate.image=sfdp; candidate.page_bytes=page_size;
     if(!candidate.locate() || !candidate.decode(sfdp_samples)) return 0;
+    if(dedicated_4byte_opcodes)
+      foreach(candidate.four_byte_sizes[op])
+        if(dedicated_opcode_conflict(op,candidate)) return 0;
     geometry=candidate;
     page_size=geometry.page_bytes; capacity_bytes=geometry.capacity;
     erase_bytes=geometry.sizes;
@@ -295,7 +311,9 @@ interface spi_responder_if  (
     return storage.exists(a)?storage[a]:8'hff;
   endfunction
   function automatic bit is_dedicated(input logic [7:0] op);
-    return dedicated_4byte_opcodes && !frame_qpi && spi_service_types::nor_dedicated_4byte(op);
+    if(!dedicated_4byte_opcodes || frame_qpi || $isunknown(op)) return 0;
+    return spi_service_types::nor_dedicated_4byte(op) ||
+           (geometry!=null && geometry.four_byte_sizes.exists(op));
   endfunction
 
   function automatic int unsigned address_bytes(input logic [7:0] op);
@@ -412,7 +430,9 @@ interface spi_responder_if  (
       return {$realtime>=busy_until,suspended && pending_erase,erase_error,program_error,protection_error,suspended && !pending_erase,2'b0};
     if(is_dedicated(tr.data[0][7:0]) &&
        tr.data[0][7:0] inside {8'h13,8'h0c,8'h3c,8'h6c}) begin
-      if(phase_no<turnaround || frame_busy && !suspended || $realtime<busy_until) return 8'hff;
+      if(phase_no<turnaround || (frame_busy && !suspended) || $realtime<busy_until ||
+         (geometry!=null && geometry.four_byte_ptr && !geometry.supports_4byte(tr.data[0][7:0])))
+        return 8'hff;
       return array_byte(address_of(tr)+phase_no-turnaround);
     end
     if(operations.exists(tr.data[0][7:0])) begin
@@ -443,19 +463,27 @@ interface spi_responder_if  (
   function automatic void flash_commit(packet tr);
     longint unsigned a,base;
     int unsigned addr_len;
-    byte unsigned op;
-    bit dedicated;
+    byte unsigned op,wire_op;
+    int unsigned dedicated_erase;
+    bit dedicated,from_4bait;
     finish_array();
     if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
-    op=tr.data[0]; addr_len=address_bytes(op); dedicated=is_dedicated(op);
+    wire_op=tr.data[0]; op=wire_op; addr_len=address_bytes(op); dedicated=is_dedicated(op);
+    from_4bait=geometry!=null && geometry.four_byte_ptr!=0;
+    dedicated_erase=0;
     if(power_handles(tr,op)) return;
     if(dedicated) begin
       if(frame_partial || tr.data.size()<5) begin tr.code[9]=1; return; end
       for(int i=1;i<=4;i++) if($isunknown(tr.data[i][7:0])) begin
         tr.code[9]=1; return;
       end
+      if(from_4bait && !geometry.supports_4byte(wire_op)) begin tr.code[9]=1; return; end
       tr.address=address_of(tr);
       op=spi_service_types::nor_4byte_base_opcode(op);
+      if(from_4bait && geometry.four_byte_sizes.exists(wire_op))
+        dedicated_erase=geometry.four_byte_sizes[wire_op];
+      else if(!from_4bait && wire_op inside {8'h21,8'hdc})
+        dedicated_erase=wire_op==8'h21?4096:65536;
     end
     if(quad_io_enabled && !frame_qpi && op==8'h38) begin
       if(frame_partial || tr.data.size()!=1 || (frame_busy && !suspended)) tr.code[9]=1;
@@ -550,7 +578,7 @@ interface spi_responder_if  (
         return;
       end
       if(op==8'h04) begin write_enabled=0; return; end
-      if(erase_bytes.exists(op) || (dedicated && op==8'hd8) || op inside {8'h20,8'h60,8'hc7}) begin
+      if(dedicated_erase || (!dedicated && (erase_bytes.exists(op) || op inside {8'h20,8'h60,8'hc7}))) begin
         if(!nested_erase || operation_limit<2 || op inside {8'h60,8'hc7}) begin
           erase_error=1; write_enabled=0; return;
         end
@@ -559,13 +587,13 @@ interface spi_responder_if  (
         if(operation_limit<2) begin program_error=1; write_enabled=0; return; end
       end else return;
     end
-    if(erase_bytes.exists(op) || (dedicated && op inside {8'h20,8'hd8})) begin
+    if(dedicated_erase || (!dedicated && erase_bytes.exists(op))) begin
       int unsigned span;
       if(!write_enabled || tr.data.size()!=1+addr_len) return;
-      span=dedicated?(op==8'h20?4096:65536):erase_bytes[op];
+      span=dedicated?dedicated_erase:erase_bytes[op];
       a=address_of(tr); base=a-a%span;
-      if((geometry!=null && (!geometry.permits(base,op) ||
-           (dedicated && (!erase_bytes.exists(op) || erase_bytes[op]!=span)))) ||
+      if((geometry!=null && (!geometry.permits(base,(dedicated && from_4bait)?wire_op:op,dedicated && from_4bait) ||
+           (dedicated && !from_4bait && (!erase_bytes.exists(op) || erase_bytes[op]!=span)))) ||
          !admissible(base,span)) begin
         erase_error=1; write_enabled=0; return;
       end
@@ -878,14 +906,9 @@ interface spi_responder_if  (
       for(int i=0;i<256;i++) begin
         byte unsigned op;
         op=8'(i);
-        if(!spi_service_types::nor_dedicated_4byte(op)) continue;
-        if(operations.exists(op) || aliases.exists(op) || erase_bytes.exists(op) ||
-           op inside {flag_status_opcode,clear_flags_opcode} ||
-           (bank_enabled && op inside {bank_read_opcode,bank_write_opcode}) ||
-           (suspend_enabled && op inside {suspend_opcode,resume_opcode}) ||
-           (power_enabled && op inside {sleep_op,wake_op}) ||
-           (protection_enabled && op inside {protection_read_op,protection_write_op}) ||
-           (depth_opcode && op==depth_opcode)) $fatal(1,"Dedicated four-byte NOR opcode conflict");
+        if(!spi_service_types::nor_dedicated_4byte(op) &&
+           !(geometry!=null && geometry.four_byte_sizes.exists(op))) continue;
+        if(dedicated_opcode_conflict(op,geometry)) $fatal(1,"Dedicated four-byte NOR opcode conflict");
       end
     end
     running=1;

@@ -157,7 +157,7 @@ function automatic bit append_phase_words(input phase_t phases[$],
 endfunction
 
 // Parsed geometry belongs to one endpoint. Construct a fresh candidate
-// and publish it only after both parameter tables have been validated.
+// and publish it only after the parameter tables have been validated.
 class nor_geometry;
   typedef struct packed {
     bit [63:0] limit;
@@ -165,6 +165,10 @@ class nor_geometry;
   } region_t;
   byte unsigned image[int unsigned];
   int unsigned basic,words,map_ptr,map_words,page_bytes=256;
+  int unsigned four_byte_ptr,four_byte_words;
+  bit [31:0] four_byte_caps;
+  byte unsigned four_byte_opcode[4];
+  int unsigned four_byte_sizes[byte unsigned];
   bit [1:0] address_mode;
   longint unsigned capacity;
   byte unsigned opcode[4],map_id;
@@ -180,14 +184,14 @@ class nor_geometry;
     return {image[pos+3],image[pos+2],image[pos+1],image[pos]};
   endfunction
   function bit locate();
-    int basic_rev,map_rev,last;
-    basic_rev=-1; map_rev=-1;
+    int basic_rev,map_rev,four_byte_rev,last;
+    basic_rev=-1; map_rev=-1; four_byte_rev=-1;
     if(!present(0,8) || word_at(0)!=32'h50444653) return 0;
     last=8+8*(1+int'(image[6]));
     if(!present(8,last-8)) return 0;
     for(int i=8;i<last;i+=8) begin
       int unsigned offset,count;
-      if(image[i+7]!=8'hff || !(image[i] inside {0,8'h81})) continue;
+      if(image[i+7]!=8'hff || !(image[i] inside {0,8'h81,8'h84})) continue;
       if(image[i+2]!=1) return 0;
       offset={image[i+6],image[i+5],image[i+4]}; count=image[i+3];
       if(offset<last || offset%4 || !count || offset+4*count>32'h1000000) return 0;
@@ -195,10 +199,47 @@ class nor_geometry;
         basic_rev=image[i+1]; basic=offset; words=count;
       end else if(image[i]==8'h81 && int'(image[i+1])>=map_rev) begin
         map_rev=image[i+1]; map_ptr=offset; map_words=count;
+      end else if(image[i]==8'h84 && int'(image[i+1])>=four_byte_rev) begin
+        four_byte_rev=image[i+1]; four_byte_ptr=offset; four_byte_words=count;
       end
     end
     if(map_ptr && basic<map_ptr+4*map_words && map_ptr<basic+4*words) return 0;
+    if(four_byte_ptr && (four_byte_words<2 ||
+       (basic<four_byte_ptr+4*four_byte_words && four_byte_ptr<basic+4*words) ||
+       (map_ptr && map_ptr<four_byte_ptr+4*four_byte_words && four_byte_ptr<map_ptr+4*map_words)))
+      return 0;
     return basic!=0 && words>=9;
+  endfunction
+
+  function bit supports_4byte(input byte unsigned cmd);
+    if(!four_byte_ptr) return 0;
+    case(cmd)
+      8'h13:return four_byte_caps[0];
+      8'h0c:return four_byte_caps[1];
+      8'h3c:return four_byte_caps[2];
+      8'h6c:return four_byte_caps[4];
+      8'h12:return four_byte_caps[6];
+      8'h34:return four_byte_caps[7];
+      default:return four_byte_sizes.exists(cmd);
+    endcase
+  endfunction
+
+  function bit decode_4byte(input bit [3:0] available);
+    if(!four_byte_ptr) return 1;
+    if(!present(four_byte_ptr,4*four_byte_words)) return 0;
+    four_byte_caps=word_at(four_byte_ptr);
+    for(int i=0;i<4;i++) begin
+      byte unsigned cmd;
+      if(!four_byte_caps[9+i]) continue;
+      cmd=image[four_byte_ptr+4+i];
+      if(!available[i] || cmd inside {8'h00,8'hff,8'h04,8'h05,8'h06,8'h5a,
+                                      8'h60,8'hc7,8'hb7,8'he9,
+                                      8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34} ||
+         (four_byte_sizes.exists(cmd) && four_byte_sizes[cmd]!=sizes[opcode[i]])) return 0;
+      four_byte_opcode[i]=cmd;
+      four_byte_sizes[cmd]=sizes[opcode[i]];
+    end
+    return 1;
   endfunction
 
   function bit decode(input byte unsigned samples[$]);
@@ -225,6 +266,7 @@ class nor_geometry;
          (sizes.exists(cmd) && sizes[cmd]!=(32'd1<<exponent))) return 0;
       opcode[i]=cmd; sizes[cmd]=32'd1<<exponent; available[i]=1;
     end
+    if(!decode_4byte(available)) return 0;
     if(!map_ptr) begin
       regions.push_back({capacity,available});
       return samples.size()==0;
@@ -261,13 +303,23 @@ class nor_geometry;
     return ended && found;
   endfunction
 
-  function bit permits(input longint unsigned base,input byte unsigned cmd);
+  function bit permits(input longint unsigned base,input byte unsigned cmd,input bit dedicated=0);
     longint unsigned limit,lo;
     bit [3:0] mask;
-    if(!sizes.exists(cmd) || base>=capacity || base%sizes[cmd]) return 0;
-    limit=base+sizes[cmd]; lo=0;
-    if(limit>capacity) return 0;
-    foreach(opcode[i]) if(opcode[i]==cmd) mask[i]=1;
+    int unsigned span;
+    mask=0;
+    if(dedicated) begin
+      if(!four_byte_sizes.exists(cmd)) return 0;
+      span=four_byte_sizes[cmd];
+      foreach(four_byte_opcode[i]) if(four_byte_caps[9+i] && four_byte_opcode[i]==cmd) mask[i]=1;
+    end else begin
+      if(!sizes.exists(cmd)) return 0;
+      span=sizes[cmd];
+      foreach(opcode[i]) if(opcode[i]==cmd) mask[i]=1;
+    end
+    if(base>=capacity || base%span) return 0;
+    limit=base+span; lo=0;
+    if(limit>capacity || (dedicated && limit>64'h100000000)) return 0;
     foreach(regions[i]) begin
       if(base<regions[i].limit && lo<limit && !(regions[i].types&mask)) return 0;
       if(regions[i].limit>=limit) return 1;

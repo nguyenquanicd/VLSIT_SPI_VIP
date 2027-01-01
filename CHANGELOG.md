@@ -146,3 +146,7 @@ Added 38h and FFh mode transitions, C0h read parameters, 0Bh and 0Ch QPI reads, 
 ## Dedicated four-byte SPI NOR instructions
 
 Add fixed 32-bit address read, program and erase commands across host, responder and monitor. See [dedicated four-byte instructions](spec/dedicated_4byte.md).
+
+## SFDP 4BAIT discovery
+
+Read the dedicated-address instruction table, preserve per-slot erase opcodes and apply sector map constraints to planning and execution. See [SFDP 4BAIT](spec/sfdp_4bait.md).
