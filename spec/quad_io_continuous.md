@@ -16,6 +16,6 @@ The responder releases DQ through the instruction, address, mode and dummy phase
 
 Use `spi_nor_quad_io_seq` on the controller agent. For passive automatic decoding set `monitor_nor` and `monitor_quad_io[device_index]` in `spi_cfg`, and use the matching `monitor_mode`. The monitor tracks the read opcode and wrap window per chip select, reports the read address and wrap length, and keeps a synthetic instruction byte in `words` for commandless reads. `valid_bits` counts the actual transferred bits, excluding dummy edges. The responder profile is for Standard SPI with Quad I/O phases. The profile covers single-lane instructions and Quad I/O address and data phases.
 
-Runtime qualification is deferred.
+See [QPI and Dual I/O](qpi_dual_io.md) for alternate instruction and data transport. Runtime qualification is deferred.
 
 [Winbond W25Q128FV datasheet, Quad I/O read and burst wrap](https://files.waveshare.com/upload/4/46/W25Q128fv.pdf#page=43)

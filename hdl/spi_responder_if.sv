@@ -8,7 +8,7 @@ package spi_responder_pkg;
     bit [63:0] address;
     bit [31:0] id,meta,code;
     bit write;
-    bit opcode_omitted;
+    bit opcode_omitted,qpi;
     int unsigned wrap_bytes;
     int unsigned delay_cycles,count;
     logic [31:0] data[$],mask[$],side[$],returned[$];
@@ -30,7 +30,10 @@ interface spi_responder_if  (
 );
   timeunit 1ns; timeprecision 1ps;
   import spi_responder_pkg::*;
-  import spi_service_types::quad_io_opcode;
+  import spi_service_types::nor_mode_lanes;
+  import spi_service_types::qpi_basic_opcode;
+  import spi_service_types::qpi_dummy_edges;
+  import spi_service_types::qpi_wrap_bytes;
   import spi_service_types::quad_io_aligned;
   import spi_service_types::quad_io_dummy_edges;
   import spi_service_types::quad_io_address;
@@ -68,7 +71,9 @@ interface spi_responder_if  (
   longint unsigned capacity_bytes=0;
   bit bank_enabled,bank_needs_wren;
   byte unsigned current_bank,bank_write_opcode,bank_read_opcode;
-  bit quad_io_enabled,quad_dummy_complete;
+  bit quad_io_enabled,quad_dummy_complete,qpi_mode,frame_qpi;
+  byte unsigned qpi_parameter;
+  int unsigned qpi_wrap_length=8;
   byte unsigned quad_io_next;
   int unsigned quad_wrap_bytes;
 
@@ -79,7 +84,7 @@ interface spi_responder_if  (
   endfunction
 
   function automatic bit quad_io_config_valid();
-    byte unsigned reserved[4]='{8'heb,8'he7,8'he3,8'h77};
+    byte unsigned reserved[9]='{8'heb,8'he7,8'he3,8'h77,8'hbb,8'h38,8'hff,8'hc0,8'h0c};
     if(!flash_enabled || !(mode inside {0,3}) || lsb_first || ddr) return 0;
     foreach(reserved[i]) begin
       byte unsigned op;
@@ -291,8 +296,8 @@ interface spi_responder_if  (
   function automatic longint unsigned address_of(packet tr);
     longint unsigned a;
     a=0;
-    for(int j=1;j<=(four_byte?4:3);j++) a=(a<<8)|tr.data[j][7:0];
-    return bank_base(four_byte?4:3)+a;
+    for(int j=1;j<=(four_byte && !frame_qpi?4:3);j++) a=(a<<8)|tr.data[j][7:0];
+    return frame_qpi?a:bank_base(four_byte?4:3)+a;
   endfunction
   function automatic bit configure_protection(input byte unsigned read_op,write_op,
       field_mask,reset_value,input byte unsigned lock_mask=0);
@@ -374,14 +379,19 @@ interface spi_responder_if  (
     longint unsigned a;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
-    if(quad_io_enabled && quad_io_opcode(tr.data[0][7:0])) begin
+    if(frame_qpi && tr.data[0][7:0] inside {8'h0b,8'h0c}) begin
+      if(phase_no<4 || $realtime<busy_until || $isunknown(quad_origin(tr))) return 8'hff;
+      return array_byte(quad_io_address(quad_origin(tr),phase_no-4,
+                        tr.data[0][7:0]==8'h0c?qpi_wrap_length:0));
+    end
+    if(quad_io_enabled && nor_mode_lanes(tr.data[0][7:0],frame_qpi)) begin
       logic [23:0] origin;
       if(phase_no<5) return 8'hff;
       origin=quad_origin(tr);
       if(!quad_io_aligned(tr.data[0][7:0],origin) ||
          $realtime<busy_until) return 8'hff;
       return array_byte(quad_io_address(origin,phase_no-5,
-                        tr.data[0][7:0]==8'he3?0:quad_wrap_bytes));
+                        (!frame_qpi && tr.data[0][7:0] inside {8'heb,8'he7})?quad_wrap_bytes:0));
     end
     if(power_enabled && tr.data[0][7:0]==wake_op) return electronic_id;
     if(protection_enabled && tr.data[0][7:0]==protection_read_op) return protection_value;
@@ -421,23 +431,56 @@ interface spi_responder_if  (
     byte unsigned op;
     finish_array();
     if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
-    op=tr.data[0]; addr_len=four_byte?4:3;
+    op=tr.data[0]; addr_len=four_byte && !frame_qpi?4:3;
     if(power_handles(tr,op)) return;
-    if(quad_io_enabled && op==8'h77) begin
-      if(frame_partial || tr.data.size()!=5 || frame_busy || $isunknown(tr.data[4][6:4]))
-        tr.code[9]=1;
-      else quad_wrap_bytes=quad_io_wrap_bytes(tr.data[4][7:0]);
+    if(quad_io_enabled && !frame_qpi && op==8'h38) begin
+      if(frame_partial || tr.data.size()!=1 || (frame_busy && !suspended)) tr.code[9]=1;
+      else begin qpi_mode=1; qpi_parameter=0; end
       return;
     end
-    if(quad_io_enabled && quad_io_opcode(op)) begin
+    if(frame_qpi && op inside {8'hff,8'hc0}) begin
+      if(frame_partial || (frame_busy && !suspended) || tr.data.size()!=(op==8'hc0?2:1) ||
+         (op==8'hc0 && $isunknown({tr.data[1][5:4],tr.data[1][1:0]}))) tr.code[9]=1;
+      else if(op==8'hff) qpi_mode=0;
+      else begin
+        qpi_parameter=tr.data[1][7:0];
+        qpi_wrap_length=qpi_wrap_bytes(qpi_parameter);
+        if(quad_wrap_bytes) quad_wrap_bytes=qpi_wrap_length;
+      end
+      return;
+    end
+    if(frame_qpi && op inside {8'h0b,8'h0c}) begin
+      if(frame_partial || tr.data.size()<4 || !quad_dummy_complete || $isunknown(quad_origin(tr)) ||
+         (frame_busy && !suspended)) tr.code[9]=1;
+      else begin
+        tr.address=quad_origin(tr);
+        if(op==8'h0c) tr.wrap_bytes=qpi_wrap_length;
+      end
+      return;
+    end
+    if(quad_io_enabled && !frame_qpi && op==8'h77) begin
+      if(frame_partial || tr.data.size()!=5 || frame_busy || $isunknown(tr.data[4][6:4]))
+        tr.code[9]=1;
+      else begin
+        quad_wrap_bytes=quad_io_wrap_bytes(tr.data[4][7:0]);
+        qpi_wrap_length=8<<tr.data[4][6:5];
+      end
+      return;
+    end
+    if(quad_io_enabled && nor_mode_lanes(op,frame_qpi)) begin
       if(frame_partial || tr.data.size()<5 || !quad_dummy_complete ||
          !quad_io_aligned(op,quad_origin(tr)) || $isunknown(tr.data[4][5:4]) ||
          (frame_busy && !suspended)) tr.code[9]=1;
       else begin
         quad_io_next=(tr.data[4][5:4]==2'b10)?op:0;
         tr.address=quad_origin(tr);
-        tr.wrap_bytes=op==8'he3?0:quad_wrap_bytes;
+        tr.wrap_bytes=(!frame_qpi && op inside {8'heb,8'he7})?quad_wrap_bytes:0;
       end
+      return;
+    end
+    if(frame_qpi && !(qpi_basic_opcode(op) ||
+       (suspend_enabled && op inside {suspend_opcode,resume_opcode}))) begin
+      tr.code[9]=1;
       return;
     end
     if(suspend_enabled && tr.data.size()==1) begin
@@ -677,19 +720,20 @@ interface spi_responder_if  (
     packet q,r;
     selection_t selection;
     wait(cs_n===0);
+    frame_qpi=flash_enabled && quad_io_enabled && qpi_mode;
     if(flash_enabled && (power_enabled || quad_io_enabled)) begin
       finish_array();
       quad_dummy_complete=0;
       frame_partial=0; frame_power=power_state();
       frame_busy=pending_array || suspended || $realtime<busy_until;
     end
-    if(!quad_io_next && !(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
+    if(!quad_io_next && !frame_qpi && !(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
        plans.try_get(selection)) begin
       if(selection.words.size()) respond_words(selection.words,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
       else respond_phases(selection.phases,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
       return;
     end
-    q=new(); if(flash_enabled) r=new(); else next_reply(r);
+    q=new(); q.qpi=frame_qpi; if(flash_enabled) r=new(); else next_reply(r);
     if(flash_enabled && quad_io_enabled && quad_io_next &&
        (!power_enabled || frame_power==POWER_READY)) begin
       q.opcode_omitted=1;
@@ -700,26 +744,32 @@ interface spi_responder_if  (
         int lanes,n,phase_no,idx;
         logic [31:0] reply_byte;
         logic [31:0] v;
-        bit double_rate,quad_read,quad_wrap;
+        bit double_rate,quad_read,quad_wrap,qpi_read;
         phase_no=q.opcode_omitted?1:0;
         forever begin
           double_rate=ddr;
           lanes=phase_no==0?command_lanes:data_lanes;
           if(flash_enabled) begin
-            lanes=1;
+            lanes=frame_qpi?4:1;
             if(phase_no==1) begin
               if((!power_enabled || frame_power==POWER_READY) &&
                  !$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0]))
                 q.data[0]=aliases[q.data[0][7:0]];
-              turnaround=(four_byte && q.data[0]!=8'h5a)?5:4;
+              turnaround=(four_byte && !frame_qpi && q.data[0]!=8'h5a)?5:4;
               dummy_edges=q.data[0] inside {8'h0b,8'h6b,8'h5a}?16:0;
             end
-            quad_read=quad_io_enabled && phase_no && quad_io_opcode(q.data[0][7:0]);
-            quad_wrap=quad_io_enabled && phase_no && q.data[0][7:0]===8'h77;
+            quad_read=quad_io_enabled && phase_no && nor_mode_lanes(q.data[0][7:0],frame_qpi)!=0;
+            quad_wrap=quad_io_enabled && !frame_qpi && phase_no && q.data[0][7:0]===8'h77;
+            qpi_read=frame_qpi && phase_no && q.data[0][7:0] inside {8'h0b,8'h0c};
             if(quad_read || quad_wrap) begin
               turnaround=5;
-              dummy_edges=quad_read?quad_io_dummy_edges(q.data[0][7:0]):0;
-              lanes=4; double_rate=0;
+              dummy_edges=frame_qpi?qpi_dummy_edges(qpi_parameter,1):
+                         quad_read?quad_io_dummy_edges(q.data[0][7:0]):0;
+              lanes=quad_read?nor_mode_lanes(q.data[0][7:0],frame_qpi):4;
+              double_rate=0;
+            end else if(frame_qpi) begin
+              turnaround=phase_no && q.data[0][7:0]===8'h05?1:4;
+              dummy_edges=qpi_read?qpi_dummy_edges(qpi_parameter,0):0;
             end else if(phase_no && operations.exists(q.data[0][7:0])) begin
               operation_t op;
               op=operations[q.data[0][7:0]];
@@ -740,7 +790,7 @@ interface spi_responder_if  (
           if(phase_no==turnaround && dummy_edges) begin
             dq_oe=0; repeat(dummy_edges) @(sclk);
           end
-          if(quad_read && phase_no==turnaround) quad_dummy_complete=1;
+          if((quad_read || qpi_read) && phase_no==turnaround) quad_dummy_complete=1;
           for(int k=0;k<n;k++) begin
             if(!double_rate && mode[0]) @(sclk);
             idx=lsb_first?k*lanes:8-(k+1)*lanes;
@@ -748,7 +798,9 @@ interface spi_responder_if  (
             if(flash_enabled && quad_io_enabled && (!phase_no || quad_wrap ||
                (quad_read && (phase_no<turnaround || !quad_io_aligned(q.data[0][7:0],quad_origin(q)) ||
                               (frame_busy && !suspended))))) dq_oe=0;
-            else if(flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
+            else if(frame_qpi && !(qpi_read || quad_read || q.data[0][7:0]===8'h05))
+              dq_oe=0;
+            else if(!frame_qpi && flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
             end else if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
             if(flash_enabled && power_enabled) begin
@@ -764,7 +816,7 @@ interface spi_responder_if  (
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
-          if(quad_read && phase_no>=turnaround) q.returned.push_back(reply_byte[7:0]);
+          if((quad_read || qpi_read) && phase_no>=turnaround) q.returned.push_back(reply_byte[7:0]);
           if(phase_no==0 && opcodes.exists(v[7:0])) r=opcodes[v[7:0]];
           if(!double_rate && !mode[0]) @(sclk);
           phase_no++;
@@ -791,6 +843,7 @@ interface spi_responder_if  (
       disable fork;
       idle();
       current_bank=0; write_enabled=0; quad_io_next=0; quad_wrap_bytes=0;
+      qpi_mode=0; frame_qpi=0; qpi_parameter=0; qpi_wrap_length=8;
       power_down=0; power_deadline=0; frame_power=POWER_READY; frame_busy=0;
       protection_value=protection_reset;
       protection_frozen=|(protection_reset & freeze_mask);

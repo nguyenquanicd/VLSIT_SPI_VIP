@@ -1003,7 +1003,8 @@ endclass
 typedef spi_service_seq #(spi_selection_train_cmd) spi_selection_train_seq;
 
 class spi_nor_quad_io_cmd extends spi_service_item;
-  bit p_set_wrap,p_continue_read;
+  bit p_set_wrap,p_continue_read,p_qpi_control,p_qpi_read;
+  logic [7:0] p_parameters;
   bit [1:0] p_mode;
   byte unsigned p_opcode=8'heb;
   logic [23:0] p_address;
@@ -1013,6 +1014,9 @@ class spi_nor_quad_io_cmd extends spi_service_item;
   `uvm_object_utils_begin(spi_nor_quad_io_cmd)
     `uvm_field_int(p_set_wrap,UVM_DEFAULT)
     `uvm_field_int(p_continue_read,UVM_DEFAULT)
+    `uvm_field_int(p_qpi_control,UVM_DEFAULT)
+    `uvm_field_int(p_qpi_read,UVM_DEFAULT)
+    `uvm_field_int(p_parameters,UVM_DEFAULT)
     `uvm_field_int(p_mode,UVM_DEFAULT)
     `uvm_field_int(p_opcode,UVM_DEFAULT)
     `uvm_field_int(p_address,UVM_DEFAULT)
@@ -1026,7 +1030,12 @@ class spi_nor_quad_io_cmd extends spi_service_item;
     super.new(name);
   endfunction
   virtual task execute(virtual spi_if bus);
-    if(p_set_wrap) bus.nor_quad_wrap(p_mode,p_wrap_bytes,p_status,p_setup_extra,p_hold_extra);
+    if($countones({p_set_wrap,p_qpi_control,p_qpi_read})>1) p_status=1;
+    else if(p_qpi_control)
+      bus.nor_qpi_control(p_mode,p_opcode,p_parameters,p_status,p_setup_extra,p_hold_extra);
+    else if(p_qpi_read)
+      bus.nor_qpi_read(p_mode,p_opcode,p_address,p_payload,p_status,p_setup_extra,p_hold_extra);
+    else if(p_set_wrap) bus.nor_quad_wrap(p_mode,p_wrap_bytes,p_status,p_setup_extra,p_hold_extra);
     else bus.nor_quad_read(p_mode,p_opcode,p_address,p_continue_read,p_payload,p_status,
                            p_setup_extra,p_hold_extra);
     status=p_status;

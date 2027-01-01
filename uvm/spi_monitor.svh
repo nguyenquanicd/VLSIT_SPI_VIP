@@ -10,7 +10,7 @@ class spi_transfer extends uvm_sequence_item;
   logic [7:0] returned[$];
   logic [7:0] enables[$];
   logic [39:0] nor_address;
-  bit nor_address_valid,opcode_omitted;
+  bit nor_address_valid,opcode_omitted,qpi;
   int unsigned wrap_bytes;
   longint unsigned valid_bits;
   string reason;
@@ -34,7 +34,7 @@ class spi_transfer extends uvm_sequence_item;
     enables=source.enables;
     nor_address=source.nor_address;
     nor_address_valid=source.nor_address_valid;
-    opcode_omitted=source.opcode_omitted; wrap_bytes=source.wrap_bytes;
+    opcode_omitted=source.opcode_omitted; wrap_bytes=source.wrap_bytes; qpi=source.qpi;
     valid_bits=source.valid_bits;
     reason=source.reason;
   endfunction
@@ -47,7 +47,7 @@ class spi_transfer extends uvm_sequence_item;
     if(returned!==other.returned) return 0;
     if(enables!==other.enables) return 0;
     if(nor_address!==other.nor_address) return 0;
-    if(nor_address_valid!==other.nor_address_valid || opcode_omitted!=other.opcode_omitted ||
+    if(nor_address_valid!==other.nor_address_valid || opcode_omitted!=other.opcode_omitted || qpi!=other.qpi ||
        wrap_bytes!=other.wrap_bytes) return 0;
     if(valid_bits!==other.valid_bits) return 0;
     return 1;
@@ -66,7 +66,7 @@ class spi_transfer extends uvm_sequence_item;
     text={text,$sformatf(" nor_address=%0h",nor_address)};
     text={text,$sformatf(" nor_address_valid=%0h opcode_omitted=%0d wrap_bytes=%0d",
                           nor_address_valid,opcode_omitted,wrap_bytes)};
-    text={text,$sformatf(" selected_device=%0d",selected_device)," ",reason};
+    text={text,$sformatf(" selected_device=%0d qpi=%0d",selected_device,qpi)," ",reason};
     return text;
   endfunction
   virtual function void do_record(uvm_recorder recorder);
@@ -83,6 +83,7 @@ class spi_transfer extends uvm_sequence_item;
     recorder.record_field("nor_address",nor_address,$bits(nor_address),UVM_HEX);
     recorder.record_field("nor_address_valid",nor_address_valid,$bits(nor_address_valid),UVM_HEX);
     recorder.record_field("opcode_omitted",opcode_omitted,1,UVM_BIN);
+    recorder.record_field("qpi",qpi,1,UVM_BIN);
     recorder.record_field("wrap_bytes",wrap_bytes,32,UVM_DEC);
     recorder.record_field("selected_device",selected_device,32,UVM_DEC);
     recorder.record_string("reason",reason);
@@ -185,7 +186,9 @@ class spi_monitor extends uvm_monitor;
   logic [7:0] observed_bank;
   bit auto_nor,auto_quad;
   byte unsigned quad_next[int unsigned];
-  int unsigned quad_wrap[int unsigned];
+  int unsigned quad_wrap[int unsigned],qpi_wrap[int unsigned];
+  bit qpi_devices[int unsigned];
+  byte unsigned qpi_parameter[int unsigned];
   int address_count;
   // Bank writes can be ignored by a busy or locked peer. Only readback
   // establishes the selected bank for passive observation.
@@ -193,9 +196,18 @@ class spi_monitor extends uvm_monitor;
     logic [7:0] op;
     if(!frame.words.size()) return;
     op=frame.words[0][7:0];
-    if(auto_quad && (spi_service_types::quad_io_opcode(op) || op===8'h77)) begin
-      finish_quad(op);
-      return;
+    if(auto_quad) begin
+      if((!frame.qpi && op===8'h38) || (frame.qpi && op inside {8'hff,8'hc0,8'h0b,8'h0c})) begin
+        finish_qpi(op);
+        return;
+      end
+      if(spi_service_types::nor_mode_lanes(op,frame.qpi) || (!frame.qpi && op===8'h77)) begin
+        finish_quad(op);
+        return;
+      end
+      if(frame.qpi && !spi_service_types::qpi_basic_opcode(op)) begin
+        frame.malformed=1; frame.reason="Unsupported QPI opcode"; return;
+      end
     end
     if(op===cfg.monitor_bank_select) observed_bank='x;
     if(frame.malformed) return;
@@ -205,12 +217,44 @@ class spi_monitor extends uvm_monitor;
       if(frame.words.size()<=address_count || dummy) begin
         frame.malformed=1; frame.reason="Incomplete NOR header"; return;
       end
-      frame.nor_address=observed_bank;
+      frame.nor_address=frame.qpi?0:observed_bank;
       for(int i=1;i<=address_count;i++)
         frame.nor_address=(frame.nor_address<<8)|frame.words[i][7:0];
       frame.nor_address_valid=!$isunknown(frame.nor_address);
     end
   endfunction
+  function void finish_qpi(input logic [7:0] op);
+    int unsigned device,want;
+    device=frame.selected_device;
+    if(frame.malformed || position || dummy) begin
+      frame.malformed=1; frame.reason="Incomplete QPI selection"; return;
+    end
+    want=op===8'hc0?2:1;
+    if(op inside {8'h0b,8'h0c}) begin
+      if(frame.words.size()<4 || $isunknown({frame.words[1][7:0],frame.words[2][7:0],frame.words[3][7:0]})) begin
+        frame.malformed=1; frame.reason="Incomplete QPI read address"; return;
+      end
+      frame.nor_address={16'b0,frame.words[1][7:0],frame.words[2][7:0],frame.words[3][7:0]};
+      frame.nor_address_valid=1;
+      if(op===8'h0c) frame.wrap_bytes=qpi_wrap.exists(device)?qpi_wrap[device]:8;
+      return;
+    end
+    if(frame.words.size()!=want ||
+       (op===8'hc0 && $isunknown({frame.words[1][5:4],frame.words[1][1:0]}))) begin
+      frame.malformed=1; frame.reason="Invalid QPI command length or parameters"; return;
+    end
+    case(op)
+      8'h38: begin qpi_devices[device]=1; qpi_parameter[device]=0; end
+      8'hff: begin qpi_devices.delete(device); qpi_parameter.delete(device); end
+      8'hc0: begin
+        qpi_parameter[device]=frame.words[1][7:0];
+        qpi_wrap[device]=spi_service_types::qpi_wrap_bytes(qpi_parameter[device]);
+        if(quad_wrap.exists(device) && quad_wrap[device]) quad_wrap[device]=qpi_wrap[device];
+      end
+      default: ;
+    endcase
+  endfunction
+
   function void finish_quad(input logic [7:0] op);
     int unsigned device;
     logic [23:0] origin;
@@ -222,7 +266,10 @@ class spi_monitor extends uvm_monitor;
     if(op===8'h77) begin
       if(frame.words.size()!=5 || $isunknown(frame.words[4][6:4])) begin
         frame.malformed=1; frame.reason="Invalid Quad I/O wrap setting";
-      end else quad_wrap[device]=spi_service_types::quad_io_wrap_bytes(frame.words[4][7:0]);
+      end else begin
+        quad_wrap[device]=spi_service_types::quad_io_wrap_bytes(frame.words[4][7:0]);
+        qpi_wrap[device]=8<<frame.words[4][6:5];
+      end
       return;
     end
     origin={frame.words[1][7:0],frame.words[2][7:0],frame.words[3][7:0]};
@@ -231,13 +278,15 @@ class spi_monitor extends uvm_monitor;
       return;
     end
     frame.nor_address={16'b0,origin}; frame.nor_address_valid=1;
-    if(op!==8'he3 && quad_wrap.exists(device)) frame.wrap_bytes=quad_wrap[device];
+    if(!frame.qpi && op inside {8'heb,8'he7} && quad_wrap.exists(device))
+      frame.wrap_bytes=quad_wrap[device];
     if(frame.words[4][5:4]==2'b10) quad_next[device]=op;
     else quad_next.delete(device);
   endfunction
 
   function void flush_decoder();
     observed_bank='x; quad_next.delete(); quad_wrap.delete();
+    qpi_devices.delete(); qpi_parameter.delete(); qpi_wrap.delete();
     frame=null; last_sclk=0;
   endfunction
 
@@ -333,7 +382,8 @@ class spi_monitor extends uvm_monitor;
       if(auto_quad && p.sclk!==layout.clock_mode[1]) begin
         frame.malformed=1; frame.reason="Quad I/O CS asserted with wrong SCLK polarity";
       end
-      address_count=cfg.monitor_four_byte?4:3;
+      frame.qpi=auto_quad && qpi_devices.exists(frame.selected_device);
+      address_count=cfg.monitor_four_byte && !frame.qpi?4:3;
       phase_index=0; byte_index=0; position=0;
       if(auto_quad && quad_next.exists(frame.selected_device)) begin
         frame.opcode_omitted=1;
@@ -360,9 +410,13 @@ class spi_monitor extends uvm_monitor;
     if(auto_nor) begin
       width=1; ddr=0; lsb=0;
       if(byte_index>address_count && frame.words[0][7:0] inside {8'h32,8'h6b}) width=4;
-      if(auto_quad && byte_index &&
-         (spi_service_types::quad_io_opcode(frame.words[0][7:0]) || frame.words[0][7:0]===8'h77))
-        width=4;
+      if(frame.qpi) width=4;
+      else if(auto_quad && byte_index) begin
+        int unsigned data_width;
+        data_width=spi_service_types::nor_mode_lanes(frame.words[0][7:0],0);
+        if(data_width) width=data_width;
+        else if(frame.words[0][7:0]===8'h77) width=4;
+      end
     end
     if(phase_index<layout.phases.size()) begin
       width=layout.phases[phase_index].lanes; ddr=layout.phases[phase_index].ddr;
@@ -390,14 +444,18 @@ class spi_monitor extends uvm_monitor;
     frame.valid_bits+=width; position+=width;
     if(position==8) begin
       position=0; byte_index++;
-      if(auto_nor && byte_index==1+address_count &&
+      if(auto_nor && !frame.qpi && byte_index==1+address_count &&
           frame.words[0][7:0] inside {8'h0b,8'h6b}) begin
         skip_trailing=!layout.clock_mode[0];
         dummy=16;
       end
-      if(auto_quad && byte_index==5 && spi_service_types::quad_io_opcode(frame.words[0][7:0])) begin
+      if(auto_quad && byte_index==5 && spi_service_types::nor_mode_lanes(frame.words[0][7:0],frame.qpi)) begin
         skip_trailing=!layout.clock_mode[0];
-        dummy=spi_service_types::quad_io_dummy_edges(frame.words[0][7:0]);
+        dummy=frame.qpi?spi_service_types::qpi_dummy_edges(qpi_parameter[frame.selected_device],1):
+                        spi_service_types::quad_io_dummy_edges(frame.words[0][7:0]);
+      end else if(frame.qpi && byte_index==4 && frame.words[0][7:0] inside {8'h0b,8'h0c}) begin
+        skip_trailing=!layout.clock_mode[0];
+        dummy=spi_service_types::qpi_dummy_edges(qpi_parameter[frame.selected_device],0);
       end
       if(phase_index<layout.phases.size() && byte_index==layout.phases[phase_index].bytes) begin
         byte_index=0; phase_index++;

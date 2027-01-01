@@ -28,6 +28,24 @@ function automatic bit quad_io_opcode(input logic [7:0] op);
   return op inside {8'heb,8'he7,8'he3};
 endfunction
 
+function automatic int unsigned nor_mode_lanes(input logic [7:0] op,input bit qpi);
+  if(qpi) return op===8'heb?4:0;
+  if(op===8'hbb) return 2;
+  return quad_io_opcode(op)?4:0;
+endfunction
+
+function automatic bit qpi_basic_opcode(input logic [7:0] op);
+  return op inside {8'h02,8'h04,8'h05,8'h06,8'h20,8'h60,8'hc7};
+endfunction
+
+function automatic int unsigned qpi_dummy_edges(input logic [7:0] setting,input bit mode_byte);
+  return 4*(1+int'(setting[5:4]))-(mode_byte?4:0);
+endfunction
+
+function automatic int unsigned qpi_wrap_bytes(input logic [7:0] setting);
+  return 8<<setting[1:0];
+endfunction
+
 function automatic int unsigned quad_io_dummy_edges(input bit [7:0] op);
   case(op)
     8'heb: return 8;

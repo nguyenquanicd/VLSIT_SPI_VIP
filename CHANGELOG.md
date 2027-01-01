@@ -138,3 +138,7 @@ See [Resume selected levels of a NOR operation stack](spec/resume_levels.md). Ru
 ## NOR Quad I/O continuous reads
 
 Added EBh, E7h and E3h mode-byte reads, continuous opcode omission, 77h burst wrap, per-device controller and passive state, and UVM sequence support. [Integration](spec/quad_io_continuous.md). Runtime qualification deferred.
+
+## NOR QPI and Dual I/O
+
+Added 38h and FFh mode transitions, C0h read parameters, 0Bh and 0Ch QPI reads, EBh opcode omission in QPI, and BBh Dual I/O continuous read. [Integration](spec/qpi_dual_io.md). Runtime qualification deferred.

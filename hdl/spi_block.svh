@@ -96,14 +96,28 @@ task automatic transaction(input bit[1:0] mode,inout phase_t phases[$],output in
 endtask
 
 
+// Physical selections own their flash wire-mode and read-parameter state.
+byte unsigned quad_io_next[int unsigned],qpi_parameter[int unsigned];
+bit qpi_enabled[int unsigned];
+int unsigned quad_reset_epoch=0;
+always @(negedge rst_n) begin
+  quad_io_next.delete(); qpi_enabled.delete(); qpi_parameter.delete();
+  quad_reset_epoch++;
+end
+
 // Bank register and array commands each occupy a separate chip select.
 task automatic nor_frame(input bit [1:0] mode,input logic [7:0] header[$],
     input bit rd,input int unsigned lanes,dummy_edges,
     inout logic [7:0] payload[$],output int status);
   phase_t cmd,data_phase,plan[$];
-  cmd.lanes=1; cmd.bytes=header; plan.push_back(cmd);
+  bit qpi;
+  qpi=qpi_enabled.exists(selected_device);
+  status=1;
+  if(quad_io_next.exists(selected_device)) return;
+  if(qpi && (!header.size() || !spi_service_types::qpi_basic_opcode(header[0]))) return;
+  cmd.lanes=qpi?4:1; cmd.bytes=header; plan.push_back(cmd);
   if(payload.size()) begin
-    data_phase.read_en=rd; data_phase.lanes=lanes;
+    data_phase.read_en=rd; data_phase.lanes=qpi?4:lanes;
     data_phase.dummy_edges=dummy_edges; data_phase.bytes=payload;
     plan.push_back(data_phase);
   end
@@ -111,34 +125,29 @@ task automatic nor_frame(input bit [1:0] mode,input logic [7:0] header[$],
   if(!status && rd && payload.size()) payload=plan[1].bytes;
 endtask
 
-// Each physical chip select remembers its own continuous-read opcode.
-byte unsigned quad_io_next[int unsigned];
-int unsigned quad_reset_epoch=0;
-always @(negedge rst_n) begin
-  quad_io_next.delete();
-  quad_reset_epoch++;
-end
-
 task automatic nor_quad_read(input bit [1:0] mode,input byte unsigned opcode,
     input logic [23:0] address,input bit continue_read,
     inout logic [7:0] payload[$],output int status,
     input int unsigned setup_extra=0,hold_extra=0);
   phase_t command,address_mode,data_phase,phases[$];
-  int unsigned device,epoch;
+  int unsigned device,epoch,lanes;
+  bit qpi;
   status=1; device=selected_device; epoch=quad_reset_epoch;
-  if(rst_n!==1 || !(mode inside {0,3}) || !spi_service_types::quad_io_opcode(opcode) ||
+  qpi=qpi_enabled.exists(device); lanes=spi_service_types::nor_mode_lanes(opcode,qpi);
+  if(rst_n!==1 || !(mode inside {0,3}) || !lanes ||
      !spi_service_types::quad_io_aligned(opcode,address)) return;
   if(quad_io_next.exists(device)) begin
     if(quad_io_next[device]!=opcode) return;
   end else begin
-    command.lanes=1; command.dummy_edges=0; command.bytes='{opcode};
+    command.lanes=qpi?4:1; command.dummy_edges=0; command.bytes='{opcode};
     phases.push_back(command);
   end
-  address_mode.lanes=4; address_mode.dummy_edges=0;
+  address_mode.lanes=lanes; address_mode.dummy_edges=0;
   address_mode.bytes='{address[23:16],address[15:8],address[7:0],continue_read?8'ha0:8'hff};
   phases.push_back(address_mode);
-  data_phase.lanes=4; data_phase.read_en=1;
-  data_phase.dummy_edges=spi_service_types::quad_io_dummy_edges(opcode);
+  data_phase.lanes=lanes; data_phase.read_en=1;
+  data_phase.dummy_edges=qpi?spi_service_types::qpi_dummy_edges(qpi_parameter[device],1):
+                             spi_service_types::quad_io_dummy_edges(opcode);
   data_phase.bytes=payload; phases.push_back(data_phase);
   transaction(mode,phases,status,setup_extra,hold_extra);
   if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
@@ -155,7 +164,8 @@ task automatic nor_quad_wrap(input bit [1:0] mode,input int unsigned wrap_bytes,
   logic [7:0] setting;
   int unsigned epoch;
   status=1; epoch=quad_reset_epoch;
-  if(rst_n!==1 || !(mode inside {0,3}) || quad_io_next.exists(selected_device)) return;
+  if(rst_n!==1 || !(mode inside {0,3}) || quad_io_next.exists(selected_device) ||
+     qpi_enabled.exists(selected_device)) return;
   case(wrap_bytes)
     0:setting=8'h10;
     8:setting=8'h00;
@@ -169,6 +179,47 @@ task automatic nor_quad_wrap(input bit [1:0] mode,input int unsigned wrap_bytes,
   phases.push_back(command); phases.push_back(data_phase);
   transaction(mode,phases,status,setup_extra,hold_extra);
   if(rst_n!==1 || epoch!=quad_reset_epoch) status=1;
+endtask
+
+task automatic nor_qpi_control(input bit [1:0] mode,input byte unsigned opcode,
+    input logic [7:0] parameters,output int status,
+    input int unsigned setup_extra=0,hold_extra=0);
+  phase_t cmd,plan[$];
+  int unsigned device,epoch;
+  bit qpi;
+  status=1; device=selected_device; epoch=quad_reset_epoch;
+  qpi=qpi_enabled.exists(device);
+  if(rst_n!==1 || !(mode inside {0,3}) || quad_io_next.exists(device)) return;
+  if(qpi ? !(opcode inside {8'hff,8'hc0}) : opcode!=8'h38) return;
+  if(opcode==8'hc0 && $isunknown(parameters)) return;
+  cmd.lanes=qpi?4:1; cmd.dummy_edges=0; cmd.bytes='{opcode};
+  if(opcode==8'hc0) cmd.bytes.push_back(parameters);
+  plan.push_back(cmd);
+  transaction(mode,plan,status,setup_extra,hold_extra);
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  if(!status) case(opcode)
+    8'h38: begin qpi_enabled[device]=1; qpi_parameter[device]=0; end
+    8'hff: begin qpi_enabled.delete(device); qpi_parameter.delete(device); end
+    8'hc0: qpi_parameter[device]=parameters;
+    default: ;
+  endcase
+endtask
+
+task automatic nor_qpi_read(input bit [1:0] mode,input byte unsigned opcode,
+    input logic [23:0] address,inout logic [7:0] payload[$],output int status,
+    input int unsigned setup_extra=0,hold_extra=0);
+  phase_t command,data_phase,phases[$];
+  int unsigned device,epoch;
+  status=1; device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || !qpi_enabled.exists(device) ||
+     quad_io_next.exists(device) || $isunknown(address) || !(opcode inside {8'h0b,8'h0c})) return;
+  command.lanes=4; command.dummy_edges=0; command.bytes='{opcode,address[23:16],address[15:8],address[7:0]};
+  data_phase.lanes=4; data_phase.read_en=1; data_phase.bytes=payload;
+  data_phase.dummy_edges=spi_service_types::qpi_dummy_edges(qpi_parameter[device],0);
+  phases.push_back(command); phases.push_back(data_phase);
+  transaction(mode,phases,status,setup_extra,hold_extra);
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  if(!status) payload=phases[$].bytes;
 endtask
 
 task automatic nor_wait(input bit [1:0] mode,input int unsigned polls,output int status);
