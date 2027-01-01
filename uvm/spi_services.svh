@@ -890,6 +890,36 @@ endclass
 typedef spi_service_seq #(spi_guarded_erase_cmd) spi_guarded_erase_seq;
 
 
+class spi_nor_reset_cmd extends spi_service_item;
+  `uvm_object_utils(spi_nor_reset_cmd)
+  bit [1:0] p_mode=0;
+  time p_recovery=30us,p_select_gap=50ns;
+  int p_status;
+
+  function new(string name="spi_nor_reset_cmd");
+    super.new(name);
+  endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_nor_reset_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode;
+    p_recovery=src.p_recovery; p_select_gap=src.p_select_gap;
+    p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_nor_reset_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    return p_mode==other.p_mode && p_recovery===other.p_recovery && p_select_gap===other.p_select_gap &&
+           p_status==other.p_status && super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.nor_soft_reset(p_mode,p_recovery,p_status,p_select_gap);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_reset_cmd) spi_nor_reset_seq;
+
 class spi_nor_power_cmd extends spi_service_item;
   `uvm_object_utils(spi_nor_power_cmd)
   bit [1:0] p_mode; // input

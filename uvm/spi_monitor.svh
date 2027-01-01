@@ -11,6 +11,7 @@ class spi_transfer extends uvm_sequence_item;
   logic [7:0] enables[$];
   logic [39:0] nor_address;
   bit nor_address_valid,opcode_omitted,qpi;
+  bit nor_reset_enable_seen,nor_reset_sequence,nor_reset_ignored;
   int unsigned wrap_bytes,nor_mode_width;
   logic [31:0] nor_mode_bits;
   longint unsigned valid_bits;
@@ -37,6 +38,8 @@ class spi_transfer extends uvm_sequence_item;
     nor_address_valid=source.nor_address_valid;
     opcode_omitted=source.opcode_omitted; wrap_bytes=source.wrap_bytes; qpi=source.qpi;
     valid_bits=source.valid_bits;
+    nor_reset_enable_seen=source.nor_reset_enable_seen;
+    nor_reset_sequence=source.nor_reset_sequence; nor_reset_ignored=source.nor_reset_ignored;
     nor_mode_width=source.nor_mode_width; nor_mode_bits=source.nor_mode_bits;
     reason=source.reason;
   endfunction
@@ -51,6 +54,8 @@ class spi_transfer extends uvm_sequence_item;
     if(nor_address!==other.nor_address) return 0;
     if(nor_address_valid!==other.nor_address_valid || opcode_omitted!=other.opcode_omitted || qpi!=other.qpi ||
        wrap_bytes!=other.wrap_bytes) return 0;
+    if(nor_reset_enable_seen!=other.nor_reset_enable_seen || nor_reset_sequence!=other.nor_reset_sequence ||
+       nor_reset_ignored!=other.nor_reset_ignored) return 0;
     if(valid_bits!==other.valid_bits || nor_mode_width!=other.nor_mode_width ||
        nor_mode_bits!==other.nor_mode_bits) return 0;
     return 1;
@@ -70,7 +75,8 @@ class spi_transfer extends uvm_sequence_item;
     text={text,$sformatf(" nor_address=%0h",nor_address)};
     text={text,$sformatf(" nor_address_valid=%0h opcode_omitted=%0d wrap_bytes=%0d",
                           nor_address_valid,opcode_omitted,wrap_bytes)};
-    text={text,$sformatf(" selected_device=%0d qpi=%0d",selected_device,qpi)," ",reason};
+    text={text,$sformatf(" selected_device=%0d qpi=%0d reset_enable=%0b reset_sequence=%0b reset_ignored=%0b",
+                         selected_device,qpi,nor_reset_enable_seen,nor_reset_sequence,nor_reset_ignored)," ",reason};
     return text;
   endfunction
   virtual function void do_record(uvm_recorder recorder);
@@ -90,6 +96,9 @@ class spi_transfer extends uvm_sequence_item;
     recorder.record_field("nor_address_valid",nor_address_valid,$bits(nor_address_valid),UVM_HEX);
     recorder.record_field("opcode_omitted",opcode_omitted,1,UVM_BIN);
     recorder.record_field("qpi",qpi,1,UVM_BIN);
+    recorder.record_field("nor_reset_enable_seen",nor_reset_enable_seen,1,UVM_BIN);
+    recorder.record_field("nor_reset_sequence",nor_reset_sequence,1,UVM_BIN);
+    recorder.record_field("nor_reset_ignored",nor_reset_ignored,1,UVM_BIN);
     recorder.record_field("wrap_bytes",wrap_bytes,32,UVM_DEC);
     recorder.record_field("selected_device",selected_device,32,UVM_DEC);
     recorder.record_string("reason",reason);
@@ -189,7 +198,9 @@ class spi_monitor extends uvm_monitor;
   logic last_sclk;
   int phase_index,byte_index,position;
   int unsigned dummy;
-  logic [7:0] observed_bank;
+  logic [7:0] observed_bank[int unsigned];
+  bit observed_four_byte[int unsigned],nor_reset_armed[int unsigned];
+  realtime nor_reset_ready_at[int unsigned];
   bit auto_nor,auto_quad;
   byte unsigned quad_next[int unsigned];
   int unsigned quad_wrap[int unsigned],qpi_wrap[int unsigned];
@@ -198,8 +209,43 @@ class spi_monitor extends uvm_monitor;
   int address_count;
   // Bank writes can be ignored by a busy or locked peer. Only readback
   // establishes the selected bank for passive observation.
+  function bit observe_nor_reset(input int unsigned device,input logic [7:0] op);
+    bit armed;
+    if(!cfg.monitor_nor_reset_recovery.exists(device)) return 0;
+    armed=nor_reset_armed.exists(device);
+    nor_reset_armed.delete(device);
+    if(frame.nor_reset_ignored) return 1;
+    if(frame.opcode_omitted || $isunknown(op)) return 0;
+    if(!(op inside {8'h66,8'h99})) begin
+      if(!frame.qpi && !frame.malformed && !position && frame.words.size()==1 &&
+         (op inside {8'hb7,8'he9})) observed_four_byte[device]=op==8'hb7;
+      return 0;
+    end
+    if(frame.malformed || position || frame.words.size()!=1 ||
+       (op==8'h99 && !armed)) begin
+      frame.nor_reset_ignored=1;
+      return 1;
+    end
+    if(op==8'h66) begin
+      frame.nor_reset_enable_seen=1;
+      nor_reset_armed[device]=1;
+    end else begin
+      frame.nor_reset_sequence=1;
+      nor_reset_ready_at[device]=$realtime+cfg.monitor_nor_reset_recovery[device];
+      observed_four_byte[device]=cfg.monitor_nor_reset_four_byte[device];
+      observed_bank[device]=0;
+      qpi_devices.delete(device); qpi_parameter.delete(device); qpi_wrap.delete(device);
+      quad_next.delete(device); quad_wrap.delete(device);
+    end
+    return 1;
+  endfunction
+
   function void finish_nor();
     logic [7:0] op;
+    int unsigned device;
+    device=frame.selected_device;
+    op=frame.words.size()?frame.words[0][7:0]:'x;
+    if(observe_nor_reset(device,op)) return;
     if(!frame.words.size()) return;
     op=frame.words[0][7:0];
     if(auto_quad) begin
@@ -215,10 +261,10 @@ class spi_monitor extends uvm_monitor;
         frame.malformed=1; frame.reason="Unsupported QPI opcode"; return;
       end
     end
-    if(op===cfg.monitor_bank_select) observed_bank='x;
+    if(op===cfg.monitor_bank_select) observed_bank.delete(device);
     if(frame.malformed) return;
     if(op===cfg.monitor_bank_read && frame.returned.size()>=2)
-      observed_bank=frame.returned[1];
+      observed_bank[device]=frame.returned[1];
     if(cfg.monitor_dedicated_4byte && !frame.qpi &&
        cfg.monitor_dedicated_opcode(frame.selected_device,op)) begin
       if(frame.words.size()<(op===8'h3e ? 6 : 5) || dummy || position || mode_clocks_left) begin
@@ -231,7 +277,7 @@ class spi_monitor extends uvm_monitor;
       if(frame.words.size()<=address_count || dummy) begin
         frame.malformed=1; frame.reason="Incomplete NOR header"; return;
       end
-      frame.nor_address=frame.qpi?0:observed_bank;
+      frame.nor_address=frame.qpi?0:(observed_bank.exists(device)?observed_bank[device]:8'hxx);
       for(int i=1;i<=address_count;i++)
         frame.nor_address=(frame.nor_address<<8)|frame.words[i][7:0];
       frame.nor_address_valid=!$isunknown(frame.nor_address);
@@ -299,7 +345,9 @@ class spi_monitor extends uvm_monitor;
   endfunction
 
   function void flush_decoder();
-    observed_bank='x; quad_next.delete(); quad_wrap.delete();
+    observed_bank.delete(); observed_four_byte.delete();
+    nor_reset_armed.delete(); nor_reset_ready_at.delete();
+    quad_next.delete(); quad_wrap.delete();
     qpi_devices.delete(); qpi_parameter.delete(); qpi_wrap.delete();
     frame=null; last_sclk=0;
   endfunction
@@ -372,6 +420,7 @@ class spi_monitor extends uvm_monitor;
         frame.malformed|=(!cfg.allow_partial_byte && position!=0) ||
           (phase_index<layout.phases.size()) || (phase_index<layout.words.size()) || skip_trailing || p.cs_n!==1;
         if(auto_nor) finish_nor();
+        else nor_reset_armed.delete(frame.selected_device);
         publish(frame); frame=null;
       end
       return;
@@ -399,7 +448,10 @@ class spi_monitor extends uvm_monitor;
         frame.malformed=1; frame.reason="Quad I/O CS asserted with wrong SCLK polarity";
       end
       frame.qpi=auto_quad && qpi_devices.exists(frame.selected_device);
-      address_count=cfg.monitor_four_byte && !frame.qpi?4:3;
+      frame.nor_reset_ignored=auto_nor && nor_reset_ready_at.exists(frame.selected_device) &&
+        $realtime<nor_reset_ready_at[frame.selected_device];
+      address_count=!frame.qpi && (observed_four_byte.exists(frame.selected_device) ?
+        observed_four_byte[frame.selected_device] : cfg.monitor_four_byte)?4:3;
       phase_index=0; byte_index=0; position=0;
       sfdp_io='0; mode_clocks_left=0; frame.nor_mode_bits=0;
       if(auto_quad && quad_next.exists(frame.selected_device)) begin
@@ -415,6 +467,7 @@ class spi_monitor extends uvm_monitor;
     end
     if(p.selected_device!==frame.selected_device) begin
       frame.malformed=1; frame.reason="Device changed while CS asserted";
+      nor_reset_armed.delete(frame.selected_device);
       publish(frame); frame=null; await_deselect=1; return;
     end
     if($isunknown(p.sclk)) begin frame.malformed=1; return; end

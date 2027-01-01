@@ -205,6 +205,40 @@ task automatic nor_qpi_control(input bit [1:0] mode,input byte unsigned opcode,
   endcase
 endtask
 
+task automatic nor_soft_reset(input bit [1:0] mode,input time recovery,output int status,
+                              input time select_gap=50ns);
+  int unsigned device,epoch;
+  phase_t command_word,plan[$];
+  bit settled;
+  status=1; device=selected_device; epoch=quad_reset_epoch; settled=0;
+  if(rst_n!==1 || !(mode inside {0,3}) || $isunknown({device,recovery,select_gap}) ||
+     device>=device_count || quad_io_next.exists(device) || cs_n!==1) return;
+  command_word.lanes=qpi_enabled.exists(device)?4:1;
+  command_word.bytes='{8'h66};
+  plan='{command_word};
+  transaction(mode,plan,status);
+  if(status) return;
+  if(select_gap) #(select_gap);
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device || cs_n!==1) begin status=1; return; end
+  plan[0].bytes='{8'h99};
+  transaction(mode,plan,status);
+  if(status) return;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+
+  qpi_enabled.delete(device); qpi_parameter.delete(device); quad_io_next.delete(device);
+  if(device==0) geometry=null;
+  else geometry_by_device.delete(device);
+  if(!recovery) return;
+  fork begin
+    fork
+      begin #(recovery); settled=1; end
+      wait(rst_n!==1 || epoch!=quad_reset_epoch);
+    join_any
+    disable fork;
+  end join
+  if(!settled || rst_n!==1 || epoch!=quad_reset_epoch) status=1;
+endtask
+
 task automatic nor_qpi_read(input bit [1:0] mode,input byte unsigned opcode,
     input logic [23:0] address,inout logic [7:0] payload[$],output int status,
     input int unsigned setup_extra=0,hold_extra=0);

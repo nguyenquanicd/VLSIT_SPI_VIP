@@ -69,6 +69,9 @@ interface spi_responder_if  (
   packet opcodes[bit[7:0]];
   // Optional stimulus policy, never a DUT reference.
   bit flash_enabled=0,write_enabled=0,four_byte=0;
+  bit nor_reset_enabled,nor_reset_armed,nor_reset_default_four_byte,frame_reset_busy;
+  time nor_reset_recovery=30us;
+  realtime nor_reset_ready_at;
   bit dedicated_4byte_opcodes;
   longint unsigned capacity_bytes=0;
   bit bank_enabled,bank_needs_wren;
@@ -464,6 +467,53 @@ interface spi_responder_if  (
       default:return 8'hff;
     endcase
   endfunction
+  function automatic bit enable_nor_reset(input time recovery=30us,input bit default_four_byte=0);
+    if(running || $isunknown(recovery)) return 0;
+    nor_reset_enabled=1;
+    nor_reset_recovery=recovery;
+    nor_reset_default_four_byte=default_four_byte;
+    return 1;
+  endfunction
+
+  function automatic bit nor_reset_opcode_conflict(input byte unsigned op);
+    return opcodes.exists(op) || aliases.exists(op) || operations.exists(op) ||
+           erase_bytes.exists(op) || is_dedicated(op) ||
+           (op inside {flag_status_opcode,clear_flags_opcode,depth_opcode}) ||
+           (power_enabled && op inside {sleep_op,wake_op}) ||
+           (bank_enabled && op inside {bank_read_opcode,bank_write_opcode}) ||
+           (protection_enabled && op inside {protection_read_op,protection_write_op}) ||
+           (suspend_enabled && op inside {suspend_opcode,resume_opcode});
+  endfunction
+
+  function automatic bit handle_nor_reset(packet tr);
+    bit armed;
+    logic [7:0] op;
+    if(!nor_reset_enabled) return 0;
+    armed=nor_reset_armed; nor_reset_armed=0;
+    if(frame_reset_busy) begin tr.code[10]=1; return 1; end
+    if(!tr.data.size() || tr.opcode_omitted) return 0;
+    op=tr.data[0][7:0];
+    if($isunknown(op) || !(op inside {8'h66,8'h99})) return 0;
+    if(frame_partial || tr.data.size()!=1 || frame_power!=POWER_READY ||
+       (op==8'h99 && !armed)) begin tr.code[10]=1; return 1; end
+    if(op==8'h66) begin nor_reset_armed=1; return 1; end
+
+    cancel_array();
+    write_enabled=0; current_bank=0;
+    four_byte=nor_reset_default_four_byte;
+    if(geometry!=null && geometry.address_mode inside {0,2})
+      four_byte=geometry.address_mode==2;
+    qpi_mode=0; qpi_parameter=0; qpi_wrap_length=8;
+    quad_io_next=0; quad_wrap_bytes=0;
+    power_down=0; power_deadline=0;
+    protection_value=protection_reset;
+    protection_frozen=|(protection_reset & freeze_mask);
+    protection_error=0; program_error=0; erase_error=0;
+    launch_count=0;
+    nor_reset_ready_at=$realtime+nor_reset_recovery;
+    return 1;
+  endfunction
+
   function automatic void flash_commit(packet tr);
     longint unsigned a,base;
     int unsigned addr_len;
@@ -471,6 +521,7 @@ interface spi_responder_if  (
     int unsigned dedicated_erase;
     bit dedicated,from_4bait;
     finish_array();
+    if(handle_nor_reset(tr)) return;
     if(!tr.data.size() || $isunknown(tr.data[0][7:0])) return;
     wire_op=tr.data[0]; op=wire_op; addr_len=address_bytes(op); dedicated=is_dedicated(op);
     from_4bait=geometry!=null && geometry.four_byte_ptr!=0;
@@ -793,14 +844,17 @@ interface spi_responder_if  (
     selection_t selection;
     wait(cs_n===0);
     frame_qpi=flash_enabled && quad_io_enabled && qpi_mode;
-    if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes)) begin
+    frame_reset_busy=nor_reset_enabled && $realtime<nor_reset_ready_at;
+    if(flash_enabled && (power_enabled || quad_io_enabled || dedicated_4byte_opcodes || nor_reset_enabled)) begin
       finish_array();
       quad_dummy_complete=0;
       frame_partial=0; frame_power=power_state();
       frame_busy=pending_array || suspended || $realtime<busy_until;
     end
-    if(!quad_io_next && !frame_qpi && !(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
+    if(!frame_reset_busy && !nor_reset_armed && !quad_io_next && !frame_qpi &&
+       !(flash_enabled && power_enabled && frame_power!=POWER_READY) &&
        plans.try_get(selection)) begin
+      nor_reset_armed=0;
       if(selection.words.size()) respond_words(selection.words,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
       else respond_phases(selection.phases,selection.clock_mode<0?mode:selection.clock_mode[1:0]);
       return;
@@ -922,6 +976,8 @@ interface spi_responder_if  (
                 dq_oe=((frame_power inside {POWER_READY,POWER_ASLEEP}) &&
                        !frame_busy && phase_no>signature_dummy)?8'h02:0;
             end
+            if(nor_reset_enabled && (frame_reset_busy || !phase_no ||
+               (q.data[0][7:0] inside {8'h66,8'h99}))) dq_oe=0;
             dq_out=lanes==1?((reply_byte>>idx)&1)<<1:(reply_byte>>idx);
             @(sclk);
             frame_partial=(k+1<n);
@@ -945,6 +1001,13 @@ interface spi_responder_if  (
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
+    if(nor_reset_enabled) begin
+      if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}) ||
+         nor_reset_opcode_conflict(8'h66) || nor_reset_opcode_conflict(8'h99))
+        $fatal(1,"Invalid NOR software reset profile or opcode conflict");
+      foreach(aliases[op])
+        if(aliases[op] inside {8'h66,8'h99}) $fatal(1,"NOR reset opcodes cannot be alias targets");
+    end
     if(quad_io_enabled && !quad_io_config_valid()) $fatal(1,"Invalid NOR Quad I/O profile");
     if(dedicated_4byte_opcodes) begin
       if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}))
@@ -967,6 +1030,7 @@ interface spi_responder_if  (
       disable fork;
       idle();
       current_bank=0; write_enabled=0; quad_io_next=0; quad_wrap_bytes=0;
+      nor_reset_armed=0; nor_reset_ready_at=0; frame_reset_busy=0;
       qpi_mode=0; frame_qpi=0; qpi_parameter=0; qpi_wrap_length=8;
       power_down=0; power_deadline=0; frame_power=POWER_READY; frame_busy=0;
       protection_value=protection_reset;

@@ -50,6 +50,14 @@ class spi_cfg extends uvm_object;
            (op===8'h3e && monitor_4bait_quad_program.exists(device));
   endfunction
   bit monitor_quad_io[int unsigned]; // enabled device chip selects
+  time monitor_nor_reset_recovery[int unsigned];
+  bit monitor_nor_reset_four_byte[int unsigned];
+
+  function void set_nor_reset(input int unsigned device,input time recovery=30us,
+                              input bit default_four_byte=0);
+    monitor_nor_reset_recovery[device]=recovery;
+    monitor_nor_reset_four_byte[device]=default_four_byte;
+  endfunction
   byte unsigned monitor_bank_read,monitor_bank_select,monitor_erase=8'h20;
   int unsigned drain_time_ns=0,decode_limit=200000;
   bit trace_en=0,en_monitor_ap=1,en_cov=1;
