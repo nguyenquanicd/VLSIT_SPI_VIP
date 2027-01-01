@@ -150,3 +150,7 @@ Add fixed 32-bit address read, program and erase commands across host, responder
 ## SFDP 4BAIT discovery
 
 Read the dedicated-address instruction table, preserve per-slot erase opcodes and apply sector map constraints to planning and execution. See [SFDP 4BAIT](spec/sfdp_4bait.md).
+
+## SFDP Dual and Quad I/O timing
+
+Use BFPT mode and wait clocks for dedicated four-byte BCh and ECh reads. See [SFDP I/O reads](spec/sfdp_io_reads.md).

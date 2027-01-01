@@ -11,7 +11,8 @@ class spi_transfer extends uvm_sequence_item;
   logic [7:0] enables[$];
   logic [39:0] nor_address;
   bit nor_address_valid,opcode_omitted,qpi;
-  int unsigned wrap_bytes;
+  int unsigned wrap_bytes,nor_mode_width;
+  logic [31:0] nor_mode_bits;
   longint unsigned valid_bits;
   string reason;
   `uvm_object_utils(spi_transfer)
@@ -36,6 +37,7 @@ class spi_transfer extends uvm_sequence_item;
     nor_address_valid=source.nor_address_valid;
     opcode_omitted=source.opcode_omitted; wrap_bytes=source.wrap_bytes; qpi=source.qpi;
     valid_bits=source.valid_bits;
+    nor_mode_width=source.nor_mode_width; nor_mode_bits=source.nor_mode_bits;
     reason=source.reason;
   endfunction
   virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
@@ -49,7 +51,8 @@ class spi_transfer extends uvm_sequence_item;
     if(nor_address!==other.nor_address) return 0;
     if(nor_address_valid!==other.nor_address_valid || opcode_omitted!=other.opcode_omitted || qpi!=other.qpi ||
        wrap_bytes!=other.wrap_bytes) return 0;
-    if(valid_bits!==other.valid_bits) return 0;
+    if(valid_bits!==other.valid_bits || nor_mode_width!=other.nor_mode_width ||
+       nor_mode_bits!==other.nor_mode_bits) return 0;
     return 1;
   endfunction
   virtual function string convert2string();
@@ -62,7 +65,8 @@ class spi_transfer extends uvm_sequence_item;
     foreach(words[i]) text={text,$sformatf(" words[%0d]=%0h",i,words[i])};
     foreach(returned[i]) text={text,$sformatf(" returned[%0d]=%0h",i,returned[i])};
     foreach(enables[i]) text={text,$sformatf(" enables[%0d]=%0h",i,enables[i])};
-    text={text,$sformatf(" valid_bits=%0h",valid_bits)};
+    text={text,$sformatf(" valid_bits=%0h nor_mode_width=%0d nor_mode_bits=%0h",
+                         valid_bits,nor_mode_width,nor_mode_bits)};
     text={text,$sformatf(" nor_address=%0h",nor_address)};
     text={text,$sformatf(" nor_address_valid=%0h opcode_omitted=%0d wrap_bytes=%0d",
                           nor_address_valid,opcode_omitted,wrap_bytes)};
@@ -80,6 +84,8 @@ class spi_transfer extends uvm_sequence_item;
     foreach(returned[i]) recorder.record_field($sformatf("returned[%0d]",i),returned[i],$bits(returned[i]),UVM_HEX);
     foreach(enables[i]) recorder.record_field($sformatf("enables[%0d]",i),enables[i],$bits(enables[i]),UVM_HEX);
     recorder.record_field("valid_bits",valid_bits,$bits(valid_bits),UVM_HEX);
+    recorder.record_field("nor_mode_width",nor_mode_width,32,UVM_DEC);
+    recorder.record_field("nor_mode_bits",nor_mode_bits,32,UVM_HEX);
     recorder.record_field("nor_address",nor_address,$bits(nor_address),UVM_HEX);
     recorder.record_field("nor_address_valid",nor_address_valid,$bits(nor_address_valid),UVM_HEX);
     recorder.record_field("opcode_omitted",opcode_omitted,1,UVM_BIN);
@@ -215,7 +221,7 @@ class spi_monitor extends uvm_monitor;
       observed_bank=frame.returned[1];
     if(cfg.monitor_dedicated_4byte && !frame.qpi &&
        (spi_service_types::nor_dedicated_4byte(op) || cfg.monitor_4bait_erase.exists({frame.selected_device,op}))) begin
-      if(frame.words.size()<5 || dummy || position) begin
+      if(frame.words.size()<5 || dummy || position || mode_clocks_left) begin
         frame.malformed=1; frame.reason="Incomplete dedicated four-byte NOR header"; return;
       end
       frame.nor_address={8'b0,frame.words[1][7:0],frame.words[2][7:0],
@@ -299,6 +305,8 @@ class spi_monitor extends uvm_monitor;
   endfunction
 
   bit skip_trailing,skip_launch;
+  spi_service_types::nor_io_t sfdp_io;
+  int unsigned mode_clocks_left;
   function void advance_phase();
     while(phase_index<layout.phases.size() && !dummy && !layout.phases[phase_index].bytes) begin
       phase_index++;
@@ -393,6 +401,7 @@ class spi_monitor extends uvm_monitor;
       frame.qpi=auto_quad && qpi_devices.exists(frame.selected_device);
       address_count=cfg.monitor_four_byte && !frame.qpi?4:3;
       phase_index=0; byte_index=0; position=0;
+      sfdp_io='0; mode_clocks_left=0; frame.nor_mode_bits=0;
       if(auto_quad && quad_next.exists(frame.selected_device)) begin
         frame.opcode_omitted=1;
         frame.words.push_back(32'(quad_next[frame.selected_device]));
@@ -414,9 +423,23 @@ class spi_monitor extends uvm_monitor;
     if(layout.words.size()) begin decode_word_edge(p); return; end
     if(dummy>0) begin dummy--; if(!dummy) advance_phase(); return; end
     leading=p.sclk!==layout.clock_mode[1];
+    if(mode_clocks_left) begin
+      if(leading==layout.clock_mode[0]) return;
+      frame.nor_mode_bits=(frame.nor_mode_bits<<sfdp_io.lanes) |
+                          (p.dq_out & ((1<<sfdp_io.lanes)-1));
+      frame.nor_mode_width+=sfdp_io.lanes;
+      frame.valid_bits+=sfdp_io.lanes;
+      mode_clocks_left--;
+      if(!mode_clocks_left) begin
+        skip_trailing=!layout.clock_mode[0];
+        dummy=2*sfdp_io.wait_clocks;
+      end
+      return;
+    end
     width=cfg.monitor_lanes; ddr=cfg.monitor_ddr; lsb=cfg.monitor_lsb;
     if(auto_nor) begin
       width=1; ddr=0; lsb=0;
+      if(byte_index && sfdp_io.lanes) width=sfdp_io.lanes;
       if(byte_index>address_count) begin
         if(frame.words[0][7:0] inside {8'h32,8'h6b} ||
            (cfg.monitor_dedicated_4byte && !frame.qpi && frame.words[0][7:0] inside {8'h34,8'h6c}))
@@ -461,6 +484,20 @@ class spi_monitor extends uvm_monitor;
       if(auto_nor && !frame.qpi && cfg.monitor_dedicated_4byte && byte_index==1 &&
          (spi_service_types::nor_dedicated_4byte(frame.words[0][7:0]) ||
           cfg.monitor_4bait_erase.exists({frame.selected_device,frame.words[0][7:0]}))) address_count=4;
+      if(auto_nor && cfg.monitor_dedicated_4byte && !frame.qpi && byte_index==1 &&
+         spi_service_types::nor_sfdp_io_opcode(frame.words[0][7:0])) begin
+        bit [39:0] key;
+        key={frame.selected_device,frame.words[0][7:0]};
+        if(cfg.monitor_io_timing.exists(key)) sfdp_io=cfg.monitor_io_timing[key];
+        else begin frame.malformed=1; frame.reason="SFDP I/O timing is unavailable"; end
+      end
+      if(sfdp_io.lanes && byte_index==1+address_count) begin
+        mode_clocks_left=sfdp_io.mode_clocks;
+        if(!mode_clocks_left) begin
+          skip_trailing=!layout.clock_mode[0];
+          dummy=2*sfdp_io.wait_clocks;
+        end
+      end
       if(auto_nor && !frame.qpi && byte_index==1+address_count &&
          (frame.words[0][7:0] inside {8'h0b,8'h6b} ||
           (cfg.monitor_dedicated_4byte && frame.words[0][7:0] inside {8'h0c,8'h3c,8'h6c}))) begin

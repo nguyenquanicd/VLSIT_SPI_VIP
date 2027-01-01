@@ -9,7 +9,8 @@ package spi_responder_pkg;
     bit [31:0] id,meta,code;
     bit write;
     bit opcode_omitted,qpi;
-    int unsigned wrap_bytes;
+    int unsigned wrap_bytes,mode_width;
+    logic [31:0] mode_bits;
     int unsigned delay_cycles,count;
     logic [31:0] data[$],mask[$],side[$],returned[$];
     function logic [31:0] word(int unsigned i);
@@ -429,7 +430,7 @@ interface spi_responder_if  (
     if(tr.data[0][7:0]==flag_status_opcode)
       return {$realtime>=busy_until,suspended && pending_erase,erase_error,program_error,protection_error,suspended && !pending_erase,2'b0};
     if(is_dedicated(tr.data[0][7:0]) &&
-       tr.data[0][7:0] inside {8'h13,8'h0c,8'h3c,8'h6c}) begin
+       tr.data[0][7:0] inside {8'h13,8'h0c,8'h3c,8'h6c,8'hbc,8'hec}) begin
       if(phase_no<turnaround || (frame_busy && !suspended) || $realtime<busy_until ||
          (geometry!=null && geometry.four_byte_ptr && !geometry.supports_4byte(tr.data[0][7:0])))
         return 8'hff;
@@ -479,6 +480,12 @@ interface spi_responder_if  (
       end
       if(from_4bait && !geometry.supports_4byte(wire_op)) begin tr.code[9]=1; return; end
       tr.address=address_of(tr);
+      if(spi_service_types::nor_sfdp_io_opcode(wire_op)) begin
+        if(!from_4bait || !quad_dummy_complete || $isunknown(tr.mode_bits) ||
+           (frame_busy && !suspended) || (capacity_bytes && tr.address>=capacity_bytes))
+          tr.code[9]=1;
+        return;
+      end
       op=spi_service_types::nor_4byte_base_opcode(op);
       if(from_4bait && geometry.four_byte_sizes.exists(wire_op))
         dedicated_erase=geometry.four_byte_sizes[wire_op];
@@ -799,7 +806,8 @@ interface spi_responder_if  (
         int lanes,n,phase_no,idx;
         logic [31:0] reply_byte;
         logic [31:0] v;
-        bit double_rate,quad_read,quad_wrap,qpi_read,dedicated;
+        bit double_rate,quad_read,quad_wrap,qpi_read,dedicated,sfdp_io;
+        spi_service_types::nor_io_t io_timing;
         logic [7:0] decode_op;
         phase_no=q.opcode_omitted?1:0;
         forever begin
@@ -812,10 +820,15 @@ interface spi_responder_if  (
                  !$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0]))
                 q.data[0]=aliases[q.data[0][7:0]];
               dedicated=is_dedicated(q.data[0][7:0]);
+              sfdp_io=dedicated && spi_service_types::nor_sfdp_io_opcode(q.data[0][7:0]);
+              io_timing='0;
+              if(sfdp_io && geometry!=null && geometry.io_timing.exists(q.data[0][7:0]))
+                io_timing=geometry.io_timing[q.data[0][7:0]];
               decode_op=dedicated?spi_service_types::nor_4byte_base_opcode(q.data[0][7:0]):q.data[0][7:0];
               turnaround=1+address_bytes(q.data[0][7:0]);
               dummy_edges=(decode_op inside {8'h0b,8'h6b,8'h5a} ||
                            (dedicated && decode_op===8'h3b))?16:0;
+              if(sfdp_io) dummy_edges=2*io_timing.wait_clocks;
             end
             quad_read=quad_io_enabled && phase_no && nor_mode_lanes(q.data[0][7:0],frame_qpi)!=0;
             quad_wrap=quad_io_enabled && !frame_qpi && phase_no && q.data[0][7:0]===8'h77;
@@ -840,7 +853,8 @@ interface spi_responder_if  (
                 double_rate=payload_ddr[q.data[0][7:0]];
             end else if(phase_no && dedicated) begin
               double_rate=0;
-              if(phase_no>=turnaround) begin
+              if(sfdp_io) lanes=decode_op===8'hbb?2:4;
+              else if(phase_no>=turnaround) begin
                 if(decode_op inside {8'h6b,8'h32}) lanes=4;
                 else if(decode_op===8'h3b) lanes=2;
               end
@@ -852,10 +866,22 @@ interface spi_responder_if  (
           end
           reply_byte=flash_enabled?lookup(q,phase_no):r.word(phase_no);
           n=8/lanes; v=0;
+          if(sfdp_io && phase_no==turnaround) begin
+            dq_oe=0;
+            q.mode_width=0;
+            q.mode_bits=0;
+            repeat(io_timing.mode_clocks) begin
+              if(mode[0]) @(sclk);
+              @(sclk);
+              q.mode_bits=(q.mode_bits<<lanes) | (dq_in & ((1<<lanes)-1));
+              q.mode_width+=lanes;
+              if(!mode[0]) @(sclk);
+            end
+          end
           if(phase_no==turnaround && dummy_edges) begin
             dq_oe=0; repeat(dummy_edges) @(sclk);
           end
-          if((quad_read || qpi_read) && phase_no==turnaround) quad_dummy_complete=1;
+          if((quad_read || qpi_read || sfdp_io) && phase_no==turnaround) quad_dummy_complete=1;
           for(int k=0;k<n;k++) begin
             if(!double_rate && mode[0]) @(sclk);
             idx=lsb_first?k*lanes:8-(k+1)*lanes;
@@ -869,7 +895,11 @@ interface spi_responder_if  (
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
             end else if(flash_enabled && phase_no && q.data[0]==8'h32) dq_oe=0;
             if(flash_enabled && phase_no && dedicated &&
-               (phase_no<turnaround || !(decode_op inside {8'h03,8'h0b,8'h3b,8'h6b}))) dq_oe=0;
+               (phase_no<turnaround || !(decode_op inside {8'h03,8'h0b,8'h3b,8'h6b,8'hbb,8'heb}) ||
+                (sfdp_io && (!io_timing.lanes || $isunknown(q.mode_bits) ||
+                            (frame_busy && !suspended))))) dq_oe=0;
+            if(sfdp_io && phase_no>=turnaround &&
+               $isunknown({q.data[1][7:0],q.data[2][7:0],q.data[3][7:0],q.data[4][7:0]})) dq_oe=0;
             if(flash_enabled && power_enabled) begin
               if(!phase_no || frame_power!=POWER_READY || q.data[0]==sleep_op) dq_oe=0;
               if(phase_no && q.data[0]==wake_op)
@@ -883,7 +913,7 @@ interface spi_responder_if  (
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
-          if((quad_read || qpi_read || (dedicated && decode_op inside {8'h03,8'h0b,8'h3b,8'h6b}))
+          if((quad_read || qpi_read || sfdp_io || (dedicated && decode_op inside {8'h03,8'h0b,8'h3b,8'h6b}))
              && phase_no>=turnaround) q.returned.push_back(reply_byte[7:0]);
           if(phase_no==0 && opcodes.exists(v[7:0])) r=opcodes[v[7:0]];
           if(!double_rate && !mode[0]) @(sclk);

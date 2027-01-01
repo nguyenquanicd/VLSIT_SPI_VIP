@@ -303,6 +303,43 @@ task automatic bank_transfer(input bit [1:0] mode,input bit four_byte,
 endtask
 
 
+// One explicit 4BAIT Dual/Quad I/O read, with optional sub-byte mode clocks.
+task automatic nor_sfdp_io_read(input bit [1:0] mode,input byte unsigned opcode,
+    input logic [31:0] address,mode_pattern,
+    inout logic [7:0] payload[$],output int unsigned status);
+  spi_service_types::nor_geometry map;
+  spi_service_types::nor_io_t timing;
+  int unsigned lanes[$],widths[$],directions[$],gaps[$],offsets[$],mode_width;
+  bit ddrs[$],lsbs[$];
+  bit [1:0] flags[$];
+  logic [31:0] tx[$],rx[$];
+  status=1;
+  if(rst_n!==1 || !(mode inside {0,3}) || $isunknown(address) ||
+     !payload.size() || 64'(address)+payload.size()>64'h100000000 ||
+     qpi_enabled.exists(selected_device) || quad_io_next.exists(selected_device)) return;
+  map=get_device_geometry(selected_device);
+  if(map==null || !map.io_timing.exists(opcode) ||
+     64'(address)+payload.size()>map.capacity) return;
+  timing=map.io_timing[opcode];
+  mode_width=timing.lanes*timing.mode_clocks;
+  for(int i=0;i<mode_width;i++) if($isunknown(mode_pattern[i])) return;
+
+  lanes='{1,timing.lanes}; widths='{8,32}; directions='{0,0};
+  gaps='{0,0}; ddrs='{0,0}; lsbs='{0,0}; tx='{32'(opcode),address};
+  if(mode_width) begin
+    lanes.push_back(timing.lanes); widths.push_back(mode_width);
+    directions.push_back(0); gaps.push_back(0); ddrs.push_back(0); lsbs.push_back(0);
+    tx.push_back(mode_pattern);
+  end
+  foreach(payload[i]) begin
+    lanes.push_back(timing.lanes); widths.push_back(8);
+    directions.push_back(1); gaps.push_back(i==0?2*timing.wait_clocks:0);
+    ddrs.push_back(0); lsbs.push_back(0);
+  end
+  word_stream(mode,lanes,widths,directions,ddrs,lsbs,gaps,tx,rx,offsets,flags,status);
+  foreach(rx[i]) payload[i]=rx[i][7:0];
+endtask
+
 // Execute one dedicated-address read, page program or block erase.
 task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcode,
     input logic [31:0] address,input int unsigned page_bytes,polls,
@@ -314,6 +351,7 @@ task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcod
   status=1;
   if(rst_n!==1 || !(mode inside {0,3}) || !polls || $isunknown(address) ||
      qpi_enabled.exists(selected_device) || quad_io_next.exists(selected_device)) return;
+  if(spi_service_types::nor_sfdp_io_opcode(opcode)) return;
   device_map=get_device_geometry(selected_device);
   if(device_map!=null && device_map.four_byte_ptr) begin
     if(!device_map.supports_4byte(opcode)) return;

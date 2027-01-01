@@ -24,8 +24,16 @@ typedef struct {
   bit [1:0] flags[$];
 } transfer_t;
 
+typedef struct packed {
+  int unsigned lanes,mode_clocks,wait_clocks;
+} nor_io_t;
+
+function automatic bit nor_sfdp_io_opcode(input logic [7:0] op);
+  return op inside {8'hbc,8'hec};
+endfunction
+
 function automatic bit nor_dedicated_4byte(input logic [7:0] opcode);
-  return opcode inside {8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34,8'h21,8'hdc};
+  return opcode inside {8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34,8'h21,8'hdc,8'hbc,8'hec};
 endfunction
 
 function automatic logic [7:0] nor_4byte_base_opcode(input logic [7:0] opcode);
@@ -34,6 +42,8 @@ function automatic logic [7:0] nor_4byte_base_opcode(input logic [7:0] opcode);
     8'h0c:return 8'h0b;
     8'h3c:return 8'h3b;
     8'h6c:return 8'h6b;
+    8'hbc:return 8'hbb;
+    8'hec:return 8'heb;
     8'h12:return 8'h02;
     8'h34:return 8'h32;
     8'h21:return 8'h20;
@@ -169,6 +179,7 @@ class nor_geometry;
   bit [31:0] four_byte_caps;
   byte unsigned four_byte_opcode[4];
   int unsigned four_byte_sizes[byte unsigned];
+  nor_io_t io_timing[byte unsigned];
   bit [1:0] address_mode;
   longint unsigned capacity;
   byte unsigned opcode[4],map_id;
@@ -220,6 +231,7 @@ class nor_geometry;
       8'h6c:return four_byte_caps[4];
       8'h12:return four_byte_caps[6];
       8'h34:return four_byte_caps[7];
+      8'hbc,8'hec:return io_timing.exists(cmd);
       default:return four_byte_sizes.exists(cmd);
     endcase
   endfunction
@@ -228,13 +240,17 @@ class nor_geometry;
     if(!four_byte_ptr) return 1;
     if(!present(four_byte_ptr,4*four_byte_words)) return 0;
     four_byte_caps=word_at(four_byte_ptr);
+    if(four_byte_caps[3] && image[basic+2][4])
+      io_timing[8'hbc]='{2,int'(image[basic+14][7:5]),int'(image[basic+14][4:0])};
+    if(four_byte_caps[5] && image[basic+2][5])
+      io_timing[8'hec]='{4,int'(image[basic+8][7:5]),int'(image[basic+8][4:0])};
     for(int i=0;i<4;i++) begin
       byte unsigned cmd;
       if(!four_byte_caps[9+i]) continue;
       cmd=image[four_byte_ptr+4+i];
       if(!available[i] || cmd inside {8'h00,8'hff,8'h04,8'h05,8'h06,8'h5a,
                                       8'h60,8'hc7,8'hb7,8'he9,
-                                      8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34} ||
+                                      8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34,8'hbc,8'hec} ||
          (four_byte_sizes.exists(cmd) && four_byte_sizes[cmd]!=sizes[opcode[i]])) return 0;
       four_byte_opcode[i]=cmd;
       four_byte_sizes[cmd]=sizes[opcode[i]];
