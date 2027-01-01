@@ -220,8 +220,8 @@ class spi_monitor extends uvm_monitor;
     if(op===cfg.monitor_bank_read && frame.returned.size()>=2)
       observed_bank=frame.returned[1];
     if(cfg.monitor_dedicated_4byte && !frame.qpi &&
-       (spi_service_types::nor_dedicated_4byte(op) || cfg.monitor_4bait_erase.exists({frame.selected_device,op}))) begin
-      if(frame.words.size()<5 || dummy || position || mode_clocks_left) begin
+       cfg.monitor_dedicated_opcode(frame.selected_device,op)) begin
+      if(frame.words.size()<(op===8'h3e ? 6 : 5) || dummy || position || mode_clocks_left) begin
         frame.malformed=1; frame.reason="Incomplete dedicated four-byte NOR header"; return;
       end
       frame.nor_address={8'b0,frame.words[1][7:0],frame.words[2][7:0],
@@ -440,6 +440,9 @@ class spi_monitor extends uvm_monitor;
     if(auto_nor) begin
       width=1; ddr=0; lsb=0;
       if(byte_index && sfdp_io.lanes) width=sfdp_io.lanes;
+      if(byte_index && cfg.monitor_dedicated_4byte && !frame.qpi &&
+         frame.words[0][7:0]===8'h3e &&
+         cfg.monitor_4bait_quad_program.exists(frame.selected_device)) width=4;
       if(byte_index>address_count) begin
         if(frame.words[0][7:0] inside {8'h32,8'h6b} ||
            (cfg.monitor_dedicated_4byte && !frame.qpi && frame.words[0][7:0] inside {8'h34,8'h6c}))
@@ -482,8 +485,7 @@ class spi_monitor extends uvm_monitor;
     if(position==8) begin
       position=0; byte_index++;
       if(auto_nor && !frame.qpi && cfg.monitor_dedicated_4byte && byte_index==1 &&
-         (spi_service_types::nor_dedicated_4byte(frame.words[0][7:0]) ||
-          cfg.monitor_4bait_erase.exists({frame.selected_device,frame.words[0][7:0]}))) address_count=4;
+         cfg.monitor_dedicated_opcode(frame.selected_device,frame.words[0][7:0])) address_count=4;
       if(auto_nor && cfg.monitor_dedicated_4byte && !frame.qpi && byte_index==1 &&
          spi_service_types::nor_sfdp_io_opcode(frame.words[0][7:0])) begin
         bit [39:0] key;

@@ -45,7 +45,7 @@ function automatic logic [7:0] nor_4byte_base_opcode(input logic [7:0] opcode);
     8'hbc:return 8'hbb;
     8'hec:return 8'heb;
     8'h12:return 8'h02;
-    8'h34:return 8'h32;
+    8'h34,8'h3e:return 8'h32;
     8'h21:return 8'h20;
     8'hdc:return 8'hd8;
     default:return opcode;
@@ -231,6 +231,7 @@ class nor_geometry;
       8'h6c:return four_byte_caps[4];
       8'h12:return four_byte_caps[6];
       8'h34:return four_byte_caps[7];
+      8'h3e:return four_byte_caps[8];
       8'hbc,8'hec:return io_timing.exists(cmd);
       default:return four_byte_sizes.exists(cmd);
     endcase
@@ -250,7 +251,7 @@ class nor_geometry;
       cmd=image[four_byte_ptr+4+i];
       if(!available[i] || cmd inside {8'h00,8'hff,8'h04,8'h05,8'h06,8'h5a,
                                       8'h60,8'hc7,8'hb7,8'he9,
-                                      8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34,8'hbc,8'hec} ||
+                                      8'h13,8'h0c,8'h3c,8'h6c,8'h12,8'h34,8'h3e,8'hbc,8'hec} ||
          (four_byte_sizes.exists(cmd) && four_byte_sizes[cmd]!=sizes[opcode[i]])) return 0;
       four_byte_opcode[i]=cmd;
       four_byte_sizes[cmd]=sizes[opcode[i]];

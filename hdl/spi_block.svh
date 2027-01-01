@@ -344,7 +344,7 @@ endtask
 task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcode,
     input logic [31:0] address,input int unsigned page_bytes,polls,
     input byte unsigned flag_op,inout logic [7:0] payload[$],output int status);
-  logic [7:0] header[$],check_bytes[$],empty[$];
+  logic [7:0] header[$],check_bytes[$],empty[$],quad_body[$];
   int unsigned lanes,span,dummy;
   bit reading;
   spi_service_types::nor_geometry device_map;
@@ -356,6 +356,9 @@ task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcod
   if(device_map!=null && device_map.four_byte_ptr) begin
     if(!device_map.supports_4byte(opcode)) return;
   end else if(!spi_service_types::nor_dedicated_4byte(opcode)) return;
+  if(opcode==8'h3e &&
+     (device_map==null || page_bytes!=device_map.page_bytes ||
+      64'(address)+payload.size()>device_map.capacity)) return;
   lanes=opcode inside {8'h34,8'h6c}?4:(opcode==8'h3c?2:1);
   dummy=opcode inside {8'h0c,8'h3c,8'h6c}?16:0;
   reading=opcode inside {8'h13,8'h0c,8'h3c,8'h6c};
@@ -379,8 +382,14 @@ task automatic nor_4byte_transfer(input bit [1:0] mode,input byte unsigned opcod
     nor_frame(mode,'{8'h05},1,1,0,check_bytes,status); if(status) return;
     if(check_bytes[0][1:0]!==2'b10) begin status=4; return; end
   end
-  header='{opcode,address[31:24],address[23:16],address[15:8],address[7:0]};
-  nor_frame(mode,header,reading,lanes,dummy,payload,status);
+  if(opcode==8'h3e) begin
+    quad_body='{address[31:24],address[23:16],address[15:8],address[7:0]};
+    foreach(payload[i]) quad_body.push_back(payload[i]);
+    nor_frame(mode,'{opcode},0,4,0,quad_body,status);
+  end else begin
+    header='{opcode,address[31:24],address[23:16],address[15:8],address[7:0]};
+    nor_frame(mode,header,reading,lanes,dummy,payload,status);
+  end
   if(status || reading) return;
   nor_wait(mode,polls,status); if(status) return;
   if(flag_op) begin

@@ -21,13 +21,17 @@ class spi_cfg extends uvm_object;
   bit monitor_nor,monitor_four_byte,monitor_dedicated_4byte;
   bit monitor_4bait_erase[bit [39:0]];
   spi_service_types::nor_io_t monitor_io_timing[bit [39:0]];
+  bit monitor_4bait_quad_program[int unsigned];
   function void set_sfdp_io(input int unsigned device,input spi_service_types::nor_geometry map);
     bit [39:0] obsolete[$];
     foreach(monitor_io_timing[key])
       if(key[39:8]==device) obsolete.push_back(key);
     foreach(obsolete[i]) monitor_io_timing.delete(obsolete[i]);
-    if(map!=null)
+    monitor_4bait_quad_program.delete(device);
+    if(map!=null) begin
       foreach(map.io_timing[op]) monitor_io_timing[{device,op}]=map.io_timing[op];
+      if(map.supports_4byte(8'h3e)) monitor_4bait_quad_program[device]=1;
+    end
   endfunction
   function void set_4bait_erase(input int unsigned device,input spi_service_types::nor_geometry map);
     bit [39:0] obsolete[$];
@@ -36,6 +40,11 @@ class spi_cfg extends uvm_object;
     foreach(obsolete[i]) monitor_4bait_erase.delete(obsolete[i]);
     if(map!=null)
       foreach(map.four_byte_sizes[op]) monitor_4bait_erase[{device,op}]=1;
+  endfunction
+  function bit monitor_dedicated_opcode(input int unsigned device,input logic [7:0] op);
+    return spi_service_types::nor_dedicated_4byte(op) ||
+           monitor_4bait_erase.exists({device,op}) ||
+           (op===8'h3e && monitor_4bait_quad_program.exists(device));
   endfunction
   bit monitor_quad_io[int unsigned]; // enabled device chip selects
   byte unsigned monitor_bank_read,monitor_bank_select,monitor_erase=8'h20;

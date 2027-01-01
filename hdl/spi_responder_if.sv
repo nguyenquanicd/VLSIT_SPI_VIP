@@ -201,9 +201,11 @@ interface spi_responder_if  (
     spi_service_types::nor_geometry candidate=new();
     candidate.image=sfdp; candidate.page_bytes=page_size;
     if(!candidate.locate() || !candidate.decode(sfdp_samples)) return 0;
-    if(dedicated_4byte_opcodes)
+    if(dedicated_4byte_opcodes) begin
+      if(candidate.supports_4byte(8'h3e) && dedicated_opcode_conflict(8'h3e,candidate)) return 0;
       foreach(candidate.four_byte_sizes[op])
         if(dedicated_opcode_conflict(op,candidate)) return 0;
+    end
     geometry=candidate;
     page_size=geometry.page_bytes; capacity_bytes=geometry.capacity;
     erase_bytes=geometry.sizes;
@@ -314,7 +316,8 @@ interface spi_responder_if  (
   function automatic bit is_dedicated(input logic [7:0] op);
     if(!dedicated_4byte_opcodes || frame_qpi || $isunknown(op)) return 0;
     return spi_service_types::nor_dedicated_4byte(op) ||
-           (geometry!=null && geometry.four_byte_sizes.exists(op));
+           (geometry!=null && (geometry.four_byte_sizes.exists(op) ||
+            (op==8'h3e && geometry.supports_4byte(op))));
   endfunction
 
   function automatic int unsigned address_bytes(input logic [7:0] op);
@@ -480,6 +483,12 @@ interface spi_responder_if  (
       end
       if(from_4bait && !geometry.supports_4byte(wire_op)) begin tr.code[9]=1; return; end
       tr.address=address_of(tr);
+      if(wire_op==8'h3e) begin
+        if(tr.data.size()==5) begin tr.code[9]=1; return; end
+        for(int i=5;i<tr.data.size();i++) if($isunknown(tr.data[i][7:0])) begin
+          tr.code[9]=1; return;
+        end
+      end
       if(spi_service_types::nor_sfdp_io_opcode(wire_op)) begin
         if(!from_4bait || !quad_dummy_complete || $isunknown(tr.mode_bits) ||
            (frame_busy && !suspended) || (capacity_bytes && tr.address>=capacity_bytes))
@@ -606,7 +615,7 @@ interface spi_responder_if  (
       end
       park_current(); start_array(1,base,span,erase_ns); return;
     end
-    if(operations.exists(op)) begin
+    if(!dedicated && operations.exists(op)) begin
       operation_t cfg;
       cfg=operations[op];
       if(cfg.program_data && write_enabled && tr.data.size()>1+cfg.address_bytes) begin
@@ -854,6 +863,7 @@ interface spi_responder_if  (
             end else if(phase_no && dedicated) begin
               double_rate=0;
               if(sfdp_io) lanes=decode_op===8'hbb?2:4;
+              else if(q.data[0][7:0]===8'h3e) lanes=4;
               else if(phase_no>=turnaround) begin
                 if(decode_op inside {8'h6b,8'h32}) lanes=4;
                 else if(decode_op===8'h3b) lanes=2;
@@ -936,8 +946,7 @@ interface spi_responder_if  (
       for(int i=0;i<256;i++) begin
         byte unsigned op;
         op=8'(i);
-        if(!spi_service_types::nor_dedicated_4byte(op) &&
-           !(geometry!=null && geometry.four_byte_sizes.exists(op))) continue;
+        if(!is_dedicated(op)) continue;
         if(dedicated_opcode_conflict(op,geometry)) $fatal(1,"Dedicated four-byte NOR opcode conflict");
       end
     end
