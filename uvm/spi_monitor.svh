@@ -10,6 +10,8 @@ class spi_transfer extends uvm_sequence_item;
   logic [7:0] returned[$];
   logic [7:0] enables[$];
   logic [39:0] nor_address;
+  bit [39:0] nor_erase_base;
+  int unsigned nor_erase_bytes;
   bit nor_address_valid,opcode_omitted,qpi;
   bit nor_reset_enable_seen,nor_reset_sequence,nor_reset_ignored;
   bit nor_sr2_valid;
@@ -39,6 +41,7 @@ class spi_transfer extends uvm_sequence_item;
     returned=source.returned;
     enables=source.enables;
     nor_address=source.nor_address;
+    nor_erase_base=source.nor_erase_base; nor_erase_bytes=source.nor_erase_bytes;
     nor_address_valid=source.nor_address_valid;
     opcode_omitted=source.opcode_omitted; wrap_bytes=source.wrap_bytes; qpi=source.qpi;
     valid_bits=source.valid_bits;
@@ -58,6 +61,7 @@ class spi_transfer extends uvm_sequence_item;
     if(returned!==other.returned) return 0;
     if(enables!==other.enables) return 0;
     if(nor_address!==other.nor_address) return 0;
+    if(nor_erase_base!=other.nor_erase_base || nor_erase_bytes!=other.nor_erase_bytes) return 0;
     if(nor_address_valid!==other.nor_address_valid || opcode_omitted!=other.opcode_omitted || qpi!=other.qpi ||
        wrap_bytes!=other.wrap_bytes) return 0;
     if(nor_reset_enable_seen!=other.nor_reset_enable_seen || nor_reset_sequence!=other.nor_reset_sequence ||
@@ -81,6 +85,8 @@ class spi_transfer extends uvm_sequence_item;
     text={text,$sformatf(" valid_bits=%0h nor_mode_width=%0d nor_mode_bits=%0h",
                          valid_bits,nor_mode_width,nor_mode_bits)};
     text={text,$sformatf(" nor_address=%0h",nor_address)};
+    if(nor_erase_bytes)
+      text={text,$sformatf(" nor_erase_base=%0h nor_erase_bytes=%0d",nor_erase_base,nor_erase_bytes)};
     text={text,$sformatf(" nor_address_valid=%0h opcode_omitted=%0d wrap_bytes=%0d",
                           nor_address_valid,opcode_omitted,wrap_bytes)};
     text={text,$sformatf(" selected_device=%0d qpi=%0d reset_enable=%0b reset_sequence=%0b reset_ignored=%0b",
@@ -101,6 +107,8 @@ class spi_transfer extends uvm_sequence_item;
     recorder.record_field("nor_mode_width",nor_mode_width,32,UVM_DEC);
     recorder.record_field("nor_mode_bits",nor_mode_bits,32,UVM_HEX);
     recorder.record_field("nor_address",nor_address,$bits(nor_address),UVM_HEX);
+    recorder.record_field("nor_erase_base",nor_erase_base,40,UVM_HEX);
+    recorder.record_field("nor_erase_bytes",nor_erase_bytes,32,UVM_DEC);
     recorder.record_field("nor_address_valid",nor_address_valid,$bits(nor_address_valid),UVM_HEX);
     recorder.record_field("opcode_omitted",opcode_omitted,1,UVM_BIN);
     recorder.record_field("qpi",qpi,1,UVM_BIN);
@@ -464,6 +472,20 @@ class spi_monitor extends uvm_monitor;
     end
     if(op===cfg.monitor_bank_select) observed_bank.delete(device);
     if(frame.malformed) return;
+    if(frame.qpi && spi_service_types::nor_qpi_block_bytes(op)) begin
+      if(position || frame.words.size()!=4 ||
+         $isunknown({frame.words[1][7:0],frame.words[2][7:0],frame.words[3][7:0]})) begin
+        frame.malformed=1; frame.reason="Invalid QPI erase address framing"; return;
+      end
+      foreach(frame.enables[i]) if(frame.enables[i]!==8'hff) begin
+        frame.malformed=1; frame.reason="Undriven QPI erase field"; return;
+      end
+      frame.nor_address={16'b0,frame.words[1][7:0],frame.words[2][7:0],frame.words[3][7:0]};
+      frame.nor_address_valid=1;
+      frame.nor_erase_bytes=spi_service_types::nor_qpi_block_bytes(op);
+      frame.nor_erase_base=frame.nor_address-frame.nor_address%frame.nor_erase_bytes;
+      return;
+    end
     if(op===cfg.monitor_bank_read && frame.returned.size()>=2)
       observed_bank[device]=frame.returned[1];
     if(cfg.monitor_dedicated_4byte && !frame.qpi &&

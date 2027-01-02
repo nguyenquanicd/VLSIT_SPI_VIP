@@ -752,10 +752,20 @@ task automatic nor_launch(input bit [1:0] mode,input bit four_byte,
     input byte unsigned erase_op,input logic [7:0] payload[$],
     input int unsigned polls,output int status);
   logic [7:0] empty[$],sample_q[$],header[$];
+  spi_service_types::nor_geometry device_map;
   int n;
   status=1; n=four_byte?4:3;
   if(!polls || !unit_bytes || (!four_byte && address[31:24]) ||
      ((64'd1<<(8*n))%unit_bytes)) return;
+  if(qpi_enabled.exists(selected_device)) begin
+    if(four_byte || !(mode inside {0,3}) || (quad && !erase_en)) return;
+    if(erase_en) begin
+      if(erase_op!=8'h20 && unit_bytes!=spi_service_types::nor_qpi_block_bytes(erase_op)) return;
+      device_map=get_device_geometry(selected_device);
+      if(device_map!=null && (!device_map.sizes.exists(erase_op) || device_map.sizes[erase_op]!=unit_bytes ||
+                              !device_map.permits(address,erase_op))) return;
+    end
+  end
   if(erase_en) begin
     if(payload.size() || address%unit_bytes) return;
   end else begin
@@ -1041,9 +1051,12 @@ function automatic bit plan_erase(input bit [39:0] start_addr,input longint unsi
   byte unsigned ops[$];
   int unsigned units[$],candidates[byte unsigned];
   spi_service_types::nor_geometry device_map;
+  bit qpi;
   device_map=get_device_geometry(selected_device);
+  qpi=qpi_enabled.exists(selected_device);
   opcodes.delete(); spans.delete();
   if(device_map==null || !length || !max_commands) return 0;
+  if(qpi && (four_byte || banked || dedicated)) return 0;
   if(dedicated) begin
     if(banked || !device_map.four_byte_ptr) return 0;
     candidates=device_map.four_byte_sizes;
@@ -1063,6 +1076,7 @@ function automatic bit plan_erase(input bit [39:0] start_addr,input longint unsi
     foreach(candidates[op]) begin
       int unsigned size_bytes;
       size_bytes=candidates[op];
+      if(qpi && op!=8'h20 && size_bytes!=spi_service_types::nor_qpi_block_bytes(op)) continue;
       if(size_bytes>best && size_bytes<=remaining && size_bytes<=window-cursor%window &&
          device_map.permits(cursor,op,dedicated)) begin
         best=size_bytes; chosen=op;
@@ -1088,6 +1102,8 @@ task automatic erase_range(input bit [1:0] mode,input bit four_byte,banked,
   if(!plan_erase(start_addr,length,four_byte,banked,max_commands,opcodes,spans,dedicated)) return;
   if(!execute_plan) begin status=0; return; end
   if(!polls || (banked && select_op==read_bank_op)) return;
+  if(qpi_enabled.exists(selected_device) && (!(mode inside {0,3}) || flag_op ||
+                                           quad_io_next.exists(selected_device))) return;
   if(dedicated && (!(mode inside {0,3}) || qpi_enabled.exists(selected_device) ||
       quad_io_next.exists(selected_device))) return;
   foreach(opcodes[i]) begin
@@ -1179,6 +1195,8 @@ task automatic guarded_erase(input bit [1:0] mode,input bit four_byte,banked,
   observed='x; status=1; skipped=0; completed=0;
   addresses.delete(); opcodes.delete(); spans.delete();
   if(device_map==null || !length || !max_commands || lock_first.size()!=lock_limit.size()) return;
+  if(qpi_enabled.exists(selected_device) && (four_byte || banked ||
+     (execute_plan && (flag_op || !(mode inside {0,3}) || quad_io_next.exists(selected_device))))) return;
   if((four_byte && device_map.address_mode==0) || (!four_byte && device_map.address_mode==2)) return;
   cursor=start_addr; window=four_byte?64'h100000000:64'h1000000;
   if(cursor>=device_map.capacity || length>device_map.capacity-cursor ||

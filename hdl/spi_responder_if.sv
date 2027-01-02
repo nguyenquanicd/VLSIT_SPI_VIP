@@ -161,12 +161,13 @@ interface spi_responder_if  (
   endfunction
 
   function automatic bit quad_io_config_valid();
-    byte unsigned reserved[9]='{8'heb,8'he7,8'he3,8'h77,8'hbb,8'h38,8'hff,8'hc0,8'h0c};
+    byte unsigned reserved[11]='{8'heb,8'he7,8'he3,8'h77,8'hbb,8'h38,8'hff,8'hc0,8'h0c,8'h52,8'hd8};
     if(!flash_enabled || !(mode inside {0,3}) || lsb_first || ddr) return 0;
     foreach(reserved[i]) begin
       byte unsigned op;
       op=reserved[i];
-      if(operations.exists(op) || aliases.exists(op) || erase_bytes.exists(op) ||
+      if(operations.exists(op) || aliases.exists(op) ||
+         (erase_bytes.exists(op) && !(op inside {8'h52,8'hd8})) ||
          opcodes.exists(op) || op inside {flag_status_opcode,clear_flags_opcode,depth_opcode} ||
          (bank_enabled && op inside {bank_read_opcode,bank_write_opcode}) ||
          (power_enabled && op inside {sleep_op,wake_op}) ||
@@ -728,7 +729,7 @@ interface spi_responder_if  (
     longint unsigned a,base;
     int unsigned addr_len;
     byte unsigned op,wire_op;
-    int unsigned dedicated_erase;
+    int unsigned dedicated_erase,qpi_erase;
     bit dedicated,from_4bait;
     nor_id_layout_t identity;
     finish_array();
@@ -737,6 +738,7 @@ interface spi_responder_if  (
     wire_op=tr.data[0]; op=wire_op; addr_len=address_bytes(op); dedicated=is_dedicated(op);
     from_4bait=geometry!=null && geometry.four_byte_ptr!=0;
     dedicated_erase=0;
+    qpi_erase=frame_qpi?spi_service_types::nor_qpi_block_bytes(op):0;
     if(power_handles(tr,op)) return;
     if(bfpt_address_control && !tr.opcode_omitted && op inside {8'hb7,8'he9}) begin
       bit direct_command,requires_wren;
@@ -976,14 +978,28 @@ interface spi_responder_if  (
         return;
       end
       if(op==8'h04) begin write_enabled=0; return; end
-      if(dedicated_erase || (!dedicated && (erase_bytes.exists(op) || op inside {8'h20,8'h60,8'hc7}))) begin
+      if(dedicated_erase || qpi_erase || (!dedicated && (erase_bytes.exists(op) || op inside {8'h20,8'h60,8'hc7}))) begin
         if(!nested_erase || operation_limit<2 || op inside {8'h60,8'hc7}) begin
-          erase_error=1; write_enabled=0; return;
+          erase_error=1;
+          if(!qpi_erase) write_enabled=0;
+          return;
         end
       end else if(op inside {8'h02,8'h32} ||
                   (operations.exists(op) && operations[op].program_data)) begin
         if(operation_limit<2) begin program_error=1; write_enabled=0; return; end
       end else return;
+    end
+    if(qpi_erase) begin
+      if(frame_partial || tr.data.size()!=4 || !sfdp_read_address_valid(tr) || !write_enabled) begin
+        tr.code[9]=1; return;
+      end
+      a=address_of(tr); base=a-a%qpi_erase;
+      tr.address=a;
+      if((geometry!=null && (!erase_bytes.exists(op) || erase_bytes[op]!=qpi_erase ||
+                            !geometry.permits(base,op))) || !admissible(base,qpi_erase)) begin
+        erase_error=1; tr.code[9]=1; return;
+      end
+      park_current(); start_array(1,base,qpi_erase,erase_ns); return;
     end
     if(dedicated_erase || (!dedicated && erase_bytes.exists(op))) begin
       int unsigned span;
