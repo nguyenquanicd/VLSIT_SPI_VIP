@@ -479,7 +479,7 @@ interface spi_responder_if  (
   bit power_enabled,power_down;
   byte unsigned sleep_op,wake_op,electronic_id;
   int unsigned signature_dummy;
-  realtime entry_ns,recovery_ns,power_deadline=0;
+  realtime entry_ns,recovery_ns,recovery_id_ns,power_deadline=0;
   power_t frame_power;
   bit frame_busy,frame_partial;
   longint unsigned power_ignored,sleep_entries,wake_entries;
@@ -491,8 +491,9 @@ interface spi_responder_if  (
   endfunction
 
   function automatic void configure_power(input byte unsigned enter_cmd,exit_cmd,id_byte,
-      input realtime enter_ns,exit_ns,input int unsigned dummy_bytes=3);
-    if(running || enter_cmd==exit_cmd || enter_ns<0 || exit_ns<0 || dummy_bytes>255)
+      input realtime enter_ns,exit_ns,input int unsigned dummy_bytes=3,input realtime exit_id_ns=-1.0);
+    if(running || enter_cmd==exit_cmd || enter_ns<0 || exit_ns<0 ||
+       (exit_id_ns<0 && exit_id_ns!=-1.0) || dummy_bytes>255)
       $fatal(1,"Invalid NOR power policy");
     for(int i=0;i<2;i++) begin
       byte unsigned op;
@@ -507,12 +508,13 @@ interface spi_responder_if  (
     end
     sleep_op=enter_cmd; wake_op=exit_cmd; electronic_id=id_byte;
     entry_ns=enter_ns; recovery_ns=exit_ns; signature_dummy=dummy_bytes;
+    recovery_id_ns=exit_id_ns<0?exit_ns:exit_id_ns;
     power_enabled=1;
   endfunction
 
   function automatic bit power_handles(input packet tr,input byte unsigned op);
     if(!power_enabled) return 0;
-    if(frame_power==POWER_READY && op!=sleep_op && op!=wake_op) return 0;
+    if(frame_power==POWER_READY && (tr.opcode_omitted || (op!=sleep_op && op!=wake_op))) return 0;
     if(frame_partial) begin power_ignored++; tr.code[8]=1; return 1; end
     if(frame_power==POWER_READY && !frame_busy && op==sleep_op && tr.data.size()==1) begin
       power_down=1; power_deadline=$realtime+entry_ns;
@@ -521,7 +523,9 @@ interface spi_responder_if  (
     if((frame_power inside {POWER_ASLEEP,POWER_READY}) && op==wake_op && !frame_busy &&
         (tr.data.size()==1 || tr.data.size()>=signature_dummy+2)) begin
       if(frame_power==POWER_ASLEEP) begin
-        power_down=0; power_deadline=$realtime+recovery_ns; wake_entries++;
+        power_down=0;
+        power_deadline=$realtime+(tr.data.size()==1?recovery_ns:recovery_id_ns);
+        wake_entries++;
       end
       return 1;
     end
@@ -551,6 +555,7 @@ interface spi_responder_if  (
     int index;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
+    if(power_enabled && !tr.opcode_omitted && tr.data[0][7:0]===wake_op) return electronic_id;
     if(bfpt_status_read(tr.data[0][7:0])) begin
       if(tr.data[0][7:0]===8'h05) return {qer_sr1[7:2],write_enabled,$realtime<busy_until};
       if(tr.data[0][7:0]===bfpt_qer.read_sr2) return qer_sr2;
@@ -588,7 +593,6 @@ interface spi_responder_if  (
       return array_byte(quad_io_address(origin,phase_no-5,
                         (!frame_qpi && tr.data[0][7:0] inside {8'heb,8'he7})?quad_wrap_bytes:0));
     end
-    if(power_enabled && tr.data[0][7:0]==wake_op) return electronic_id;
     if(protection_enabled && tr.data[0][7:0]==protection_read_op) return protection_value;
     if(bfpt_bar_enabled() && !frame_qpi && tr.data[0][7:0]===8'h16)
       return {four_byte,current_bank[6:0]};
@@ -1155,18 +1159,18 @@ interface spi_responder_if  (
         int lanes,n,phase_no,idx;
         logic [31:0] reply_byte;
         logic [31:0] v;
-        bit double_rate,quad_read,quad_wrap,qpi_read,dedicated,sfdp_io;
+        bit double_rate,quad_read,quad_wrap,qpi_read,dedicated,sfdp_io,power_reply;
         spi_service_types::nor_io_t io_timing;
         nor_id_layout_t identity;
         logic [7:0] decode_op;
         phase_no=q.opcode_omitted?1:0;
         forever begin
-          double_rate=ddr; identity='0;
+          double_rate=ddr; identity='0; power_reply=0;
           lanes=phase_no==0?command_lanes:data_lanes;
           if(flash_enabled) begin
             lanes=frame_qpi?4:1;
             if(phase_no==1) begin
-              if((!power_enabled || frame_power==POWER_READY) &&
+              if((!power_enabled || (frame_power==POWER_READY && !(q.data[0][7:0] inside {sleep_op,wake_op}))) &&
                  !$isunknown(q.data[0][7:0]) && aliases.exists(q.data[0][7:0]))
                 q.data[0]=aliases[q.data[0][7:0]];
               dedicated=is_dedicated(q.data[0][7:0]);
@@ -1192,6 +1196,10 @@ interface spi_responder_if  (
                       nor_mode_lanes(q.data[0][7:0],frame_qpi)!=0;
             quad_wrap=quad_io_enabled && !frame_qpi && phase_no && q.data[0][7:0]===8'h77;
             qpi_read=frame_qpi && phase_no && q.data[0][7:0] inside {8'h0b,8'h0c};
+            power_reply=power_enabled && phase_no && !q.opcode_omitted &&
+                        q.data[0][7:0]===wake_op &&
+                        (frame_power inside {POWER_READY,POWER_ASLEEP}) &&
+                        !frame_busy && phase_no>signature_dummy;
             if(nor_identification_enabled && phase_no && !q.opcode_omitted)
               identity=nor_id_layout(q.data[0][7:0],frame_qpi);
             if(identity.result_bytes) begin
@@ -1275,10 +1283,9 @@ interface spi_responder_if  (
             if(sfdp_io && (phase_no<turnaround || !sfdp_read_address_valid(q) ||
                $isunknown(q.mode_bits) || (frame_busy && !suspended))) dq_oe=0;
             if(flash_enabled && power_enabled) begin
-              if(!phase_no || frame_power!=POWER_READY || q.data[0]==sleep_op) dq_oe=0;
-              if(phase_no && q.data[0]==wake_op)
-                dq_oe=((frame_power inside {POWER_READY,POWER_ASLEEP}) &&
-                       !frame_busy && phase_no>signature_dummy)?8'h02:0;
+              if(!phase_no || frame_power!=POWER_READY || (!q.opcode_omitted && q.data[0]===sleep_op)) dq_oe=0;
+              if(phase_no && !q.opcode_omitted && q.data[0]===wake_op)
+                dq_oe=power_reply?(frame_qpi?8'h0f:8'h02):0;
             end
             if(identity.result_bytes)
               dq_oe=nor_identity_driven(q,identity,phase_no) ? (lanes==1?2:(1<<lanes)-1) : 0;
@@ -1299,6 +1306,7 @@ interface spi_responder_if  (
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
+          if(power_reply && dq_oe!=0) q.returned.push_back(reply_byte[7:0]);
           if(identity.result_bytes && nor_identity_driven(q,identity,phase_no))
             q.returned.push_back(reply_byte[7:0]);
           if((quad_read || qpi_read || sfdp_io || (dedicated && decode_op inside {8'h03,8'h0b,8'h3b,8'h6b}))

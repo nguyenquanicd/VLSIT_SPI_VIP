@@ -69,6 +69,17 @@ class spi_cfg extends uvm_object;
   bit monitor_quad_io[int unsigned]; // enabled device chip selects
   bit monitor_nor_qe[int unsigned];
   bit monitor_nor_identity[int unsigned]; // enabled device chip selects
+  typedef struct packed {
+    bit [7:0] enter_cmd,exit_cmd;
+    int unsigned dummy_bytes;
+  } nor_power_profile_t;
+  nor_power_profile_t monitor_nor_power[int unsigned];
+  function void set_nor_power(input int unsigned device,input bit [7:0] enter_cmd=8'hb9,exit_cmd=8'hab,
+                             input int unsigned dummy_bytes=3);
+    if(enter_cmd==exit_cmd || dummy_bytes>255)
+      `uvm_fatal("SPI_VIP_CFG","Invalid NOR power framing")
+    monitor_nor_power[device]='{enter_cmd,exit_cmd,dummy_bytes};
+  endfunction
   time monitor_nor_reset_recovery[int unsigned];
   bit monitor_nor_reset_four_byte[int unsigned];
 

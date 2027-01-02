@@ -1207,20 +1207,37 @@ task automatic nor_power(input bit [1:0] mode,action,
     input byte unsigned enter_cmd,exit_cmd,input int unsigned dummy_bytes,settle_ns,
     output logic [7:0] signature,output int status);
   logic [7:0] header[$],payload[$];
+  phase_t command,read_id,plan[$];
+  int unsigned device,epoch;
   status=1; signature='x;
-  if(action==3 || enter_cmd==exit_cmd || dummy_bytes>255) return;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(action==3 || enter_cmd==exit_cmd || dummy_bytes>255 || rst_n!==1 ||
+     quad_io_next.exists(device)) return;
   header.push_back(action==0?enter_cmd:exit_cmd);
   if(action==2) begin
     repeat(dummy_bytes) header.push_back(0);
     payload.push_back(0);
   end
-  nor_frame(mode,header,action==2,1,0,payload,status);
+  if(qpi_enabled.exists(device)) begin
+    if(!(mode inside {0,3})) return;
+    command.lanes=4; command.bytes=header;
+    plan.push_back(command);
+    if(action==2) begin
+      read_id.lanes=4; read_id.read_en=1; read_id.bytes=payload;
+      plan.push_back(read_id);
+    end
+    transaction(mode,plan,status);
+    if(!status && action==2) payload=plan[1].bytes;
+  end else nor_frame(mode,header,action==2,1,0,payload,status);
   if(status) return;
   if(action==2) begin
     signature=payload[0];
     if($isunknown(signature)) status=4;
   end
   if(settle_ns) #(settle_ns*1ns);
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin
+    signature='x; status=1;
+  end
 endtask
 
 // One CS interval, variable word lengths. Direction 2 uses separate MOSI/MISO.

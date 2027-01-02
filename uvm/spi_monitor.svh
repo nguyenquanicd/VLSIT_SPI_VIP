@@ -347,6 +347,31 @@ class spi_monitor extends uvm_monitor;
     endcase
   endfunction
 
+  function bit observe_nor_power(input int unsigned device,input logic [7:0] op);
+    spi_cfg::nor_power_profile_t profile;
+    int unsigned first_id;
+    if(!cfg.monitor_nor_power.exists(device) || frame.opcode_omitted || $isunknown(op)) return 0;
+    profile=cfg.monitor_nor_power[device];
+    if(!(op inside {profile.enter_cmd,profile.exit_cmd})) return 0;
+    first_id=1+profile.dummy_bytes;
+    if(frame.malformed || position || frame.enables[0][7:0]!==8'hff ||
+       (frame.words.size()!=1 && (op==profile.enter_cmd || frame.words.size()<=first_id))) begin
+      frame.malformed=1; frame.reason="Invalid NOR power-down or release framing";
+      return 1;
+    end
+    if(frame.words.size()==1) return 1;
+    for(int i=first_id;i<frame.words.size();i++) begin
+      if((frame.qpi && frame.enables[i][7:0]!==0) || $isunknown(frame.returned[i][7:0]) ||
+         frame.returned[i][7:0]!==frame.returned[first_id][7:0]) begin
+        frame.malformed=1; frame.reason="Invalid NOR electronic signature phase";
+        return 1;
+      end
+    end
+    frame.nor_identity=64'(frame.returned[first_id][7:0]);
+    frame.nor_identity_length=1;
+    return 1;
+  endfunction
+
   function void finish_nor();
     logic [7:0] op;
     int unsigned device;
@@ -354,6 +379,7 @@ class spi_monitor extends uvm_monitor;
     op=frame.words.size()?frame.words[0][7:0]:'x;
     if(observe_nor_reset(device,op)) return;
     if(!frame.words.size()) return;
+    if(observe_nor_power(device,op)) return;
     observe_bfpt_address_mode(device,op);
     if(cfg.monitor_bfpt_qer.exists(device) && !frame.opcode_omitted) begin
       spi_service_types::nor_qer_t qer;
