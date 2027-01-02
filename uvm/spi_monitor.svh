@@ -407,12 +407,18 @@ class spi_monitor extends uvm_monitor;
       if(!frame.qpi && op===8'h31) observed_qe.delete(device);
       if(op===8'h35) begin
         if(frame.malformed || position || frame.returned.size()<2 ||
-           $isunknown(frame.returned[1])) begin
+           $isunknown(frame.returned[1]) || (frame.qpi && frame.enables[1][7:0]!==0)) begin
           frame.malformed=1; frame.reason="Incomplete or unknown NOR status register 2";
           observed_qe.delete(device);
         end else begin
           frame.nor_sr2_valid=1; frame.nor_sr2=frame.returned[1];
           observed_qe[device]=frame.nor_sr2[1];
+        end
+        return;
+      end
+      if(op inside {8'h75,8'h7a}) begin
+        if(frame.words.size()!=1 || position || frame.enables[0][7:0]!==8'hff) begin
+          frame.malformed=1; frame.reason="Invalid Winbond NOR suspend or resume frame";
         end
         return;
       end

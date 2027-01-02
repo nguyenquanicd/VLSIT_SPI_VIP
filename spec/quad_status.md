@@ -2,7 +2,7 @@
 
 The optional Winbond-style Quad Enable profile models bit 1 of Status Register 2 (SR2). Set `flash_enabled` and call `enable_quad_status(default_qe, nv_delay, volatile_delay)` before starting the responder. This enables the Quad I/O and QPI instruction profiles and sets both the initial volatile image and its retained backing value. The defaults are QE clear, a 1 ms nonvolatile write and a 100 ns volatile refresh. Use SDR, MSB first and clock mode 0 or 3.
 
-Reserve 35h, 31h and 50h for the profile. Move the optional clear-flags opcode away from its default 50h before enabling this profile. If using the generic protection policy on the same responder, assign it a distinct opcode pair. The profile exposes QE in SR2; the other SR2 fields read zero.
+Reserve 35h, 31h and 50h for the profile. Move the optional clear-flags opcode away from its default 50h before enabling this profile. If using the generic protection policy on the same responder, assign it a distinct opcode pair. The profile exposes QE in SR2 and optionally SUS with [Winbond suspend and resume](suspend.md#winbond-suspend-and-resume-in-spi-and-qpi). The remaining SR2 fields read zero.
 
 ~~~systemverilog
 peer.flash_enabled=1;

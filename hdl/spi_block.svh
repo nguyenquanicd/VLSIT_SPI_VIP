@@ -802,6 +802,47 @@ task automatic nor_control(input bit [1:0] mode,action,
 endtask
 
 
+// Winbond 75h/7Ah use SR2.SUS and SR1.BUSY in either instruction mode.
+task automatic nor_winbond_suspend(input bit [1:0] mode,action,input int unsigned polls,
+    output logic [7:0] sr2,output int status,input time resume_guard=200ns);
+  logic [7:0] sr1[$],empty[$];
+  int unsigned device,epoch;
+  sr2='x; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || !polls || $isunknown({polls,resume_guard}) ||
+     cs_n!==1 || device>=device_count || quad_io_next.exists(device)) return;
+  if(action inside {2,3}) begin
+    nor_read_quad_status(mode,sr2,status);
+    if(status) return;
+    if(!sr2[7]) begin status=6; return; end
+    // SUS can be set before the suspend latency clears BUSY.
+    nor_wait(mode,polls,status);
+    if(status) return;
+  end
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  if(action!=0) begin
+    nor_frame(mode,'{(action==1?8'h75:8'h7a)},0,1,0,empty,status);
+    if(status) return;
+    if(action==3 && resume_guard) #(resume_guard);
+  end
+  sr1='{8'h00};
+  repeat(polls) begin
+    if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+    nor_read_quad_status(mode,sr2,status);
+    if(status) return;
+    if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+    if(action==0 || (action==2 && !sr2[7])) return;
+    if((action==1 && sr2[7]) || (action==3 && !sr2[7])) begin
+      nor_frame(mode,'{8'h05},1,1,0,sr1,status);
+      if(status) return;
+      if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+      if($isunknown(sr1[0])) begin status=4; return; end
+      if(!sr1[0][0]) return;
+    end
+  end
+  status=3;
+endtask
+
 // Retire only the requested foreground levels, checking each restored parent.
 task automatic nor_resume_levels(input bit [1:0] mode,input byte unsigned resume_op,depth_op,flag_op,
     input int unsigned levels,polls,output int unsigned completed,remaining_depth,

@@ -135,6 +135,11 @@ interface spi_responder_if  (
     return bfpt_qer_enabled && bfpt_qer.write_bytes!=0 && op===bfpt_qer.write_op;
   endfunction
 
+  function automatic bit reads_status(input logic [7:0] op);
+    return op===8'h05 || bfpt_status_read(op) ||
+           (qe_profile && !bfpt_qer_enabled && op===8'h35);
+  endfunction
+
   function automatic bit qe_blocks(input logic [7:0] op);
     return qe_profile && !frame_qe &&
            op inside {8'h32,8'h34,8'h38,8'h3e,8'h6b,8'h6c,8'h77,8'h94,8'he3,8'he7,8'heb,8'hec};
@@ -334,8 +339,11 @@ interface spi_responder_if  (
   // Optional deferred NOR policy. The active operation owns its absolute
   // range even if software changes banks during a suspended read.
   bit suspend_enabled,suspended,pending_array,pending_erase;
+  bit winbond_suspend_enabled,pending_chip_erase;
   byte unsigned suspend_opcode=8'h75,resume_opcode=8'h7a;
   realtime remaining_ns;
+  time winbond_suspend_latency,winbond_resume_latency,winbond_resuspend_min;
+  realtime resumed_work_at,resuspend_at;
   longint unsigned pending_base,pending_span;
   byte unsigned staged[longint unsigned];
   // Profile-specific nesting. The foreground is included in the limit.
@@ -349,6 +357,22 @@ interface spi_responder_if  (
     byte unsigned bytes[longint unsigned];
   } saved_op_t;
   saved_op_t parked[$];
+
+  function automatic bit configure_winbond_suspend(input time suspend_latency=20us,
+      input time resume_latency=200ns,resuspend_min=20us);
+    if(running || $isunknown({suspend_latency,resume_latency,resuspend_min}) ||
+       resume_latency>200ns || resuspend_min<resume_latency) return 0;
+    winbond_suspend_enabled=1;
+    suspend_enabled=1;
+    winbond_suspend_latency=suspend_latency;
+    winbond_resume_latency=resume_latency;
+    winbond_resuspend_min=resuspend_min;
+    return 1;
+  endfunction
+
+  function automatic bit status_busy();
+    return $realtime<busy_until && $realtime>=resumed_work_at;
+  endfunction
 
   function automatic bit clashes(input longint unsigned a,n,b,m);
     int shift;
@@ -375,7 +399,8 @@ interface spi_responder_if  (
   endfunction
 
   function automatic void cancel_array();
-    pending_array=0; suspended=0; pending_erase=0;
+    pending_array=0; suspended=0; pending_erase=0; pending_chip_erase=0;
+    resumed_work_at=0; resuspend_at=0;
     remaining_ns=0; busy_until=0; staged.delete(); parked.delete();
   endfunction
   function automatic void finish_array();
@@ -395,16 +420,19 @@ interface spi_responder_if  (
       prev=parked.pop_back();
       pending_base=prev.base; pending_span=prev.span; pending_erase=prev.erase_op;
       remaining_ns=prev.left_ns; staged=prev.bytes;
-      busy_until=0; suspended=1;
+      busy_until=0; suspended=1; pending_chip_erase=0;
+      resumed_work_at=0; resuspend_at=0;
     end else cancel_array();
   endfunction
   always @(posedge clk) if(rst_n===1) finish_array();
 
   function automatic void start_array(input bit erase_op,
-      input longint unsigned base,span,input realtime duration);
+      input longint unsigned base,span,input realtime duration,input bit chip_erase=0);
     launch_count++;
     pending_base=base; pending_span=span;
     pending_erase=erase_op; pending_array=1; write_enabled=0;
+    pending_chip_erase=chip_erase;
+    resumed_work_at=0; resuspend_at=0;
     busy_until=$realtime+(suspend_enabled?duration:0);
     finish_array();
     if(!suspend_enabled) busy_until=$realtime+duration;
@@ -567,7 +595,8 @@ interface spi_responder_if  (
       if(tr.data[0][7:0]===bfpt_qer.read_sr2) return qer_sr2;
       return qer_sr3;
     end
-    if(qe_profile && !bfpt_qer_enabled && tr.data[0][7:0]===8'h35) return {6'b0,qe_value,1'b0};
+    if(qe_profile && !bfpt_qer_enabled && tr.data[0][7:0]===8'h35)
+      return {winbond_suspend_enabled && suspended,5'b0,qe_value,1'b0};
     if(nor_identification_enabled && !tr.opcode_omitted) begin
       identity=nor_id_layout(tr.data[0][7:0],frame_qpi);
       if(identity.result_bytes) begin
@@ -636,7 +665,7 @@ interface spi_responder_if  (
         return sfdp.exists(a)?sfdp[a]:8'hff;
       end
       8'h9f: return phase_no<=3?jedec_id>>(24-phase_no*8):8'hff;
-      8'h05: return {6'd0,write_enabled,$realtime<busy_until};
+      8'h05: return {6'd0,write_enabled,status_busy()};
       8'h03,8'h0b,8'h6b: begin
         if(phase_no<turnaround || $realtime<busy_until) return 8'hff;
         a=address_of(tr)+phase_no-turnaround;
@@ -654,14 +683,14 @@ interface spi_responder_if  (
     return 1;
   endfunction
 
-  function automatic bit nor_reset_opcode_conflict(input byte unsigned op);
+  function automatic bit nor_reset_opcode_conflict(input byte unsigned op,input bit include_suspend=1);
     return opcodes.exists(op) || aliases.exists(op) || operations.exists(op) ||
            erase_bytes.exists(op) || is_dedicated(op) ||
            (op inside {flag_status_opcode,clear_flags_opcode,depth_opcode}) ||
            (power_enabled && op inside {sleep_op,wake_op}) ||
            (bank_enabled && op inside {bank_read_opcode,bank_write_opcode}) ||
            (protection_enabled && op inside {protection_read_op,protection_write_op}) ||
-           (suspend_enabled && op inside {suspend_opcode,resume_opcode});
+           (include_suspend && suspend_enabled && op inside {suspend_opcode,resume_opcode});
   endfunction
 
   function automatic bit handle_nor_reset(packet tr);
@@ -901,14 +930,19 @@ interface spi_responder_if  (
     end
     if(suspend_enabled && tr.data.size()==1) begin
       if(op==suspend_opcode) begin
-        if(pending_array && !suspended) begin
-          remaining_ns=busy_until-$realtime; suspended=1; busy_until=0;
+        if(pending_array && !suspended && (!winbond_suspend_enabled ||
+           (!frame_partial && !pending_chip_erase && $realtime>=resuspend_at && status_busy()))) begin
+          remaining_ns=busy_until-$realtime;
+          suspended=1;
+          busy_until=winbond_suspend_enabled?$realtime+winbond_suspend_latency:0;
         end
         return;
       end
       if(op==resume_opcode) begin
-        if(suspended) begin
-          busy_until=$realtime+remaining_ns; suspended=0; write_enabled=0;
+        if(suspended && (!winbond_suspend_enabled || (!frame_partial && !status_busy()))) begin
+          resumed_work_at=$realtime+(winbond_suspend_enabled?winbond_resume_latency:0);
+          resuspend_at=$realtime+(winbond_suspend_enabled?winbond_resuspend_min:0);
+          busy_until=resumed_work_at+remaining_ns; suspended=0; write_enabled=0;
         end
         return;
       end
@@ -1003,7 +1037,7 @@ interface spi_responder_if  (
       end
       8'hc7,8'h60:if(write_enabled) begin
         if(protected_sector.num() || register_locked(0,capacity_bytes)) begin erase_error=1; write_enabled=0; return; end
-        start_array(1,0,64'h10000000000,erase_ns);
+        start_array(1,0,64'h10000000000,erase_ns,1);
       end
     endcase
   endfunction
@@ -1193,8 +1227,6 @@ interface spi_responder_if  (
                 io_timing=geometry.io_timing[q.data[0][7:0]];
               decode_op=dedicated?spi_service_types::nor_4byte_base_opcode(q.data[0][7:0]):q.data[0][7:0];
               turnaround=1+address_bytes(q.data[0][7:0]);
-              if(bfpt_status_read(q.data[0][7:0]) ||
-                 (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h05,8'h35})) turnaround=1;
               if(bfpt_bar_enabled() && q.data[0][7:0]===8'h16) turnaround=1;
               if(bfpt_ear_enabled() && q.data[0][7:0]===8'hc8) turnaround=1;
               if(bfpt_nvcr_enabled() && q.data[0][7:0]===8'hb5) turnaround=1;
@@ -1221,7 +1253,7 @@ interface spi_responder_if  (
                          quad_read?quad_io_dummy_edges(q.data[0][7:0]):0;
               lanes=quad_read?nor_mode_lanes(q.data[0][7:0],frame_qpi):4;
               double_rate=0;
-            end else if(phase_no && bfpt_status_read(q.data[0][7:0])) begin
+            end else if(phase_no && reads_status(q.data[0][7:0])) begin
               turnaround=1; dummy_edges=0; double_rate=0;
             end else if(frame_qpi) begin
               turnaround=phase_no && q.data[0][7:0]===8'h05 ? 1:4;
@@ -1279,9 +1311,7 @@ interface spi_responder_if  (
             if(flash_enabled && quad_io_enabled && (!phase_no || quad_wrap ||
                (quad_read && (phase_no<turnaround || !quad_io_aligned(q.data[0][7:0],quad_origin(q)) ||
                               (frame_busy && !suspended))))) dq_oe=0;
-            else if(frame_qpi && !(qpi_read || quad_read || q.data[0][7:0]===8'h05 ||
-                                   bfpt_status_read(q.data[0][7:0]) ||
-                                   (qe_profile && !bfpt_qer_enabled && q.data[0][7:0]===8'h35)))
+            else if(frame_qpi && !(qpi_read || quad_read || reads_status(q.data[0][7:0])))
               dq_oe=0;
             else if(!frame_qpi && flash_enabled && phase_no && operations.exists(q.data[0][7:0])) begin
               if(phase_no<turnaround || operations[q.data[0][7:0]].program_data) dq_oe=0;
@@ -1335,6 +1365,10 @@ interface spi_responder_if  (
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
+    if(winbond_suspend_enabled && (!qe_profile || bfpt_qer_enabled || !suspend_enabled ||
+       suspend_opcode!=8'h75 || resume_opcode!=8'h7a ||
+       nor_reset_opcode_conflict(8'h75,0) || nor_reset_opcode_conflict(8'h7a,0)))
+      $fatal(1,"Winbond suspend requires the Quad status profile and distinct 75h and 7Ah opcodes");
     if(bfpt_address_control) begin
       if(!flash_enabled || ddr || lsb_first || !(mode inside {0,3}) || geometry==null ||
          ((bfpt_bar_enabled() || bfpt_ear_enabled()) && bank_enabled))

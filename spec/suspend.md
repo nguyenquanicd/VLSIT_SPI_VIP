@@ -43,6 +43,23 @@ The default flag command is 70h. Bit 7 means ready, bit 6 erase suspended, bit 5
 
 Status 1 indicates invalid input, 3 poll timeout, 4 an invalid status sample or WEL failure and 5 a sticky error. If suspend arrives too late the operation may already have committed. Inspect the flags before deciding whether to retry. Increase operation_limit to allow disjoint nested writes during suspension.
 
+## Winbond suspend and resume in SPI and QPI
+
+Enable `enable_quad_status` and call `configure_winbond_suspend(suspend_latency, resume_latency, resuspend_min)` before serving the responder. The defaults are 20 µs from the suspend command to BUSY clearing, 200 ns from resume to BUSY assertion, and 20 µs between resume and acceptance of another suspend. Use 75h and 7Ah as the suspend and resume opcodes. This policy makes SR2 bit 7 report SUS and SR1 bit 0 report BUSY. It preserves the paused operation's remaining time and ignores 75h during Chip Erase. Retain the usual SPI/QPI mode selection and finish any opcode-omitting read before issuing these commands.
+
+Call `nor_winbond_suspend(mode, action, polls, sr2, status, resume_guard)` or set `p_winbond_status=1` on `spi_nor_control_seq`. In this mode `p_flags` carries raw SR2. The controller uses the selected device's instruction width, including four-lane 05h, 35h, 75h and 7Ah in QPI. The passive monitor with `monitor_nor_qe[device]` observes the control frames and publishes the decoded SR2 including SUS.
+
+| Action | Completion condition |
+| --- | --- |
+| 0 | One valid SR2 sample |
+| 1 | Suspend issued, SUS is 1 and BUSY is 0 |
+| 2 | Resume issued from a suspended state and SUS is 0 |
+| 3 | Resume issued, the resume guard elapsed, SUS is 0 and BUSY is 0 |
+
+Use a poll budget that covers the relevant timing. The resume guard defaults to 200 ns so a low BUSY before the resumed operation starts does not count as completion. Status 6 indicates a resume request without an observed suspended operation. The Winbond SR2 exposes a single SUS bit. The generic flag and depth-register services support multi-level operation tracking.
+
+[Winbond W25Q128FV datasheet §§8.2.21–8.2.22](https://files.waveshare.com/upload/4/46/W25Q128fv.pdf#page=58)
+
 Runtime qualification is deferred.
 
 ## Nested NOR operations

@@ -131,7 +131,7 @@ function automatic int unsigned nor_mode_lanes(input logic [7:0] op,input bit qp
 endfunction
 
 function automatic bit qpi_basic_opcode(input logic [7:0] op);
-  return op inside {8'h02,8'h04,8'h05,8'h06,8'h20,8'h60,8'hc7};
+  return op inside {8'h02,8'h04,8'h05,8'h06,8'h20,8'h60,8'h75,8'h7a,8'hc7};
 endfunction
 
 function automatic int unsigned qpi_dummy_edges(input logic [7:0] setting,input bit mode_byte);

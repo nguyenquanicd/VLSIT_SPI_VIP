@@ -427,6 +427,8 @@ class spi_nor_control_cmd extends spi_service_item;
   `uvm_object_utils(spi_nor_control_cmd)
   bit [1:0] p_mode; // input
   bit [1:0] p_action; // input
+  bit p_winbond_status=0;
+  time p_resume_guard=200ns;
   byte unsigned p_pause_op; // input
   byte unsigned p_resume_op; // input
   byte unsigned p_flag_op; // input
@@ -445,6 +447,8 @@ class spi_nor_control_cmd extends spi_service_item;
     super.do_copy(rhs);
     p_mode=src.p_mode;
     p_action=src.p_action;
+    p_winbond_status=src.p_winbond_status;
+    p_resume_guard=src.p_resume_guard;
     p_pause_op=src.p_pause_op;
     p_resume_op=src.p_resume_op;
     p_flag_op=src.p_flag_op;
@@ -461,6 +465,7 @@ class spi_nor_control_cmd extends spi_service_item;
     if(!$cast(other,rhs) || other==null) return 0;
     if(p_mode!==other.p_mode) return 0;
     if(p_action!==other.p_action) return 0;
+    if(p_winbond_status!==other.p_winbond_status || p_resume_guard!==other.p_resume_guard) return 0;
     if(p_pause_op!==other.p_pause_op) return 0;
     if(p_resume_op!==other.p_resume_op) return 0;
     if(p_flag_op!==other.p_flag_op || p_depth_op!==other.p_depth_op ||
@@ -473,7 +478,10 @@ class spi_nor_control_cmd extends spi_service_item;
   endfunction
   virtual task execute(virtual spi_if bus);
     p_completed_levels=0; p_remaining_depth=0;
-    if(p_resume_levels)
+    if(p_winbond_status && p_resume_levels) begin p_status=1; p_flags='x; end
+    else if(p_winbond_status)
+      bus.nor_winbond_suspend(p_mode,p_action,p_polls,p_flags,p_status,p_resume_guard);
+    else if(p_resume_levels)
       bus.nor_resume_levels(p_mode,p_resume_op,p_depth_op,p_flag_op,p_resume_levels,p_polls,
                             p_completed_levels,p_remaining_depth,p_flags,p_status);
     else
