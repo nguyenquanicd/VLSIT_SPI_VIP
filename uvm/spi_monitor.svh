@@ -16,6 +16,7 @@ class spi_transfer extends uvm_sequence_item;
   bit nor_reset_enable_seen,nor_reset_sequence,nor_reset_ignored;
   bit nor_sr2_valid;
   logic [7:0] nor_sr2='0;
+  bit nor_lock_valid,nor_locked,nor_wps_valid,nor_wps;
   logic [63:0] nor_identity='0;
   int unsigned nor_identity_length;
   int unsigned wrap_bytes,nor_mode_width;
@@ -47,6 +48,8 @@ class spi_transfer extends uvm_sequence_item;
     valid_bits=source.valid_bits;
     nor_identity=source.nor_identity; nor_identity_length=source.nor_identity_length;
     nor_sr2_valid=source.nor_sr2_valid; nor_sr2=source.nor_sr2;
+    nor_lock_valid=source.nor_lock_valid; nor_locked=source.nor_locked;
+    nor_wps_valid=source.nor_wps_valid; nor_wps=source.nor_wps;
     nor_reset_enable_seen=source.nor_reset_enable_seen;
     nor_reset_sequence=source.nor_reset_sequence; nor_reset_ignored=source.nor_reset_ignored;
     nor_mode_width=source.nor_mode_width; nor_mode_bits=source.nor_mode_bits;
@@ -68,6 +71,8 @@ class spi_transfer extends uvm_sequence_item;
        nor_reset_ignored!=other.nor_reset_ignored) return 0;
     if(nor_identity!==other.nor_identity || nor_identity_length!=other.nor_identity_length) return 0;
     if(nor_sr2_valid!=other.nor_sr2_valid || nor_sr2!==other.nor_sr2) return 0;
+    if(nor_lock_valid!=other.nor_lock_valid || nor_locked!=other.nor_locked ||
+       nor_wps_valid!=other.nor_wps_valid || nor_wps!=other.nor_wps) return 0;
     if(valid_bits!==other.valid_bits || nor_mode_width!=other.nor_mode_width ||
        nor_mode_bits!==other.nor_mode_bits) return 0;
     return 1;
@@ -119,6 +124,10 @@ class spi_transfer extends uvm_sequence_item;
     recorder.record_field("nor_identity_length",nor_identity_length,32,UVM_DEC);
     recorder.record_field("nor_sr2_valid",nor_sr2_valid,1,UVM_BIN);
     recorder.record_field("nor_sr2",nor_sr2,8,UVM_HEX);
+    recorder.record_field("nor_lock_valid",nor_lock_valid,1,UVM_BIN);
+    recorder.record_field("nor_locked",nor_locked,1,UVM_BIN);
+    recorder.record_field("nor_wps_valid",nor_wps_valid,1,UVM_BIN);
+    recorder.record_field("nor_wps",nor_wps,1,UVM_BIN);
     recorder.record_field("wrap_bytes",wrap_bytes,32,UVM_DEC);
     recorder.record_field("selected_device",selected_device,32,UVM_DEC);
     recorder.record_string("reason",reason);
@@ -380,6 +389,41 @@ class spi_monitor extends uvm_monitor;
     return 1;
   endfunction
 
+  function bit observe_nor_block_lock(input int unsigned device,input logic [7:0] op);
+    int unsigned count;
+    if(!cfg.monitor_nor_block_locks.exists(device) || !cfg.monitor_nor_block_locks[device] ||
+       frame.opcode_omitted || $isunknown(op) ||
+       !(spi_service_types::nor_block_lock_opcode(op) || op inside {8'h11,8'h15})) return 0;
+    case(op)
+      8'h11,8'h15: count=2;
+      8'h36,8'h39: count=4;
+      8'h3d: count=5;
+      default: count=1;
+    endcase
+    if(position || frame.words.size()<count || (op!=8'h15 && frame.words.size()!=count)) begin
+      frame.malformed=1; frame.reason="Invalid NOR block lock or WPS frame length";
+    end
+    if(frame.malformed) return 1;
+    if(op inside {8'h36,8'h39,8'h3d}) begin
+      frame.nor_address={16'b0,frame.words[1][7:0],frame.words[2][7:0],frame.words[3][7:0]};
+      frame.nor_address_valid=!$isunknown(frame.nor_address);
+      if(!frame.nor_address_valid) begin frame.malformed=1; frame.reason="Unknown NOR lock address"; end
+    end
+    if(op==8'h3d || op==8'h15) begin
+      int unsigned offset,bit_index;
+      offset=count-1; bit_index=op==8'h3d?0:2;
+      if($isunknown(frame.returned[offset][bit_index]) || (frame.qpi && frame.enables[offset]!==0)) begin
+        frame.malformed=1; frame.reason="Unknown or host-driven NOR lock status";
+      end else if(!frame.malformed) begin
+        if(op==8'h3d) begin frame.nor_lock_valid=1; frame.nor_locked=frame.returned[offset][0]; end
+        else begin frame.nor_wps_valid=1; frame.nor_wps=frame.returned[offset][2]; end
+      end
+    end else if(op==8'h11 && $isunknown(frame.words[1][2])) begin
+      frame.malformed=1; frame.reason="Unknown NOR WPS write";
+    end
+    return 1;
+  endfunction
+
   function void finish_nor();
     logic [7:0] op;
     int unsigned device;
@@ -388,6 +432,7 @@ class spi_monitor extends uvm_monitor;
     if(observe_nor_reset(device,op)) return;
     if(!frame.words.size()) return;
     if(observe_nor_power(device,op)) return;
+    if(observe_nor_block_lock(device,op)) return;
     observe_bfpt_address_mode(device,op);
     if(cfg.monitor_bfpt_qer.exists(device) && !frame.opcode_omitted) begin
       spi_service_types::nor_qer_t qer;

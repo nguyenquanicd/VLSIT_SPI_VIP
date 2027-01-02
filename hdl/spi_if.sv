@@ -130,8 +130,13 @@ function automatic int unsigned nor_mode_lanes(input logic [7:0] op,input bit qp
   return quad_io_opcode(op)?4:0;
 endfunction
 
+function automatic bit nor_block_lock_opcode(input logic [7:0] op);
+  return op inside {8'h36,8'h39,8'h3d,8'h7e,8'h98};
+endfunction
+
 function automatic bit qpi_basic_opcode(input logic [7:0] op);
-  return op inside {8'h02,8'h04,8'h05,8'h06,8'h20,8'h52,8'h60,8'h75,8'h7a,8'hc7,8'hd8};
+  return nor_block_lock_opcode(op) ||
+    op inside {8'h02,8'h04,8'h05,8'h06,8'h11,8'h15,8'h20,8'h50,8'h52,8'h60,8'h75,8'h7a,8'hc7,8'hd8};
 endfunction
 
 function automatic int unsigned nor_qpi_block_bytes(input logic [7:0] op);

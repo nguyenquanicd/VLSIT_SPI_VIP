@@ -1134,6 +1134,40 @@ task automatic erase_range(input bit [1:0] mode,input bit four_byte,banked,
 endtask
 
 
+task automatic nor_winbond_block_lock(input bit [1:0] mode,input logic [7:0] opcode,
+    input logic [23:0] address,input int unsigned polls,output logic locked,output int status);
+  logic [7:0] header[$],sample_q[$],empty[$];
+  int unsigned device,epoch;
+  locked='x; status=1;
+  device=selected_device; epoch=quad_reset_epoch;
+  if(rst_n!==1 || !(mode inside {0,3}) || cs_n!==1 || quad_io_next.exists(device) ||
+     device>=device_count || !polls || $isunknown({opcode,address,polls}) ||
+     !spi_service_types::nor_block_lock_opcode(opcode)) return;
+  nor_wait(mode,polls,status); if(status) return;
+  sample_q='{8'h00};
+  nor_frame(mode,'{8'h15},1,1,0,sample_q,status); if(status) return;
+  if(sample_q[0][2]!==1'b1) begin status=4; return; end
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  if(opcode!=8'h3d) begin
+    nor_frame(mode,'{8'h06},0,1,0,empty,status); if(status) return;
+    nor_frame(mode,'{8'h05},1,1,0,sample_q,status); if(status) return;
+    if(sample_q[0][1:0]!==2'b10) begin status=4; return; end
+    if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+    header='{opcode};
+    if(opcode inside {8'h36,8'h39}) begin
+      header.push_back(address[23:16]); header.push_back(address[15:8]); header.push_back(address[7:0]);
+    end
+    nor_frame(mode,header,0,1,0,empty,status); if(status) return;
+    nor_wait(mode,polls,status); if(status) return;
+  end
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  header='{8'h3d,address[23:16],address[15:8],address[7:0]};
+  nor_frame(mode,header,1,1,0,sample_q,status); if(status) return;
+  if(rst_n!==1 || epoch!=quad_reset_epoch || device!=selected_device) begin status=1; return; end
+  locked=sample_q[0][0];
+  if($isunknown(locked) || (opcode!=8'h3d && locked!==(opcode inside {8'h36,8'h7e}))) status=4;
+endtask
+
 // Read or update an independent one-byte protection register over SDR.
 task automatic nor_protection(input bit [1:0] mode,input byte unsigned read_op,write_op,
     input byte unsigned mask,value,input int unsigned polls,

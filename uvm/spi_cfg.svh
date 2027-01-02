@@ -68,6 +68,7 @@ class spi_cfg extends uvm_object;
   endfunction
   bit monitor_quad_io[int unsigned]; // enabled device chip selects
   bit monitor_nor_qe[int unsigned];
+  bit monitor_nor_block_locks[int unsigned];
   bit monitor_nor_identity[int unsigned]; // enabled device chip selects
   typedef struct packed {
     bit [7:0] enter_cmd,exit_cmd;

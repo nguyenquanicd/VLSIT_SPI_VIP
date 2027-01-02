@@ -831,6 +831,36 @@ class spi_nor_protection_cmd extends spi_service_item;
 endclass
 typedef spi_service_seq #(spi_nor_protection_cmd) spi_nor_protection_seq;
 
+class spi_nor_block_lock_cmd extends spi_service_item;
+  `uvm_object_utils(spi_nor_block_lock_cmd)
+  bit [1:0] p_mode;
+  logic [7:0] p_opcode=8'h3d;
+  logic [23:0] p_address;
+  int unsigned p_polls=128;
+  logic p_locked;
+  int p_status;
+  function new(string name="spi_nor_block_lock_cmd"); super.new(name); endfunction
+  virtual function void do_copy(uvm_object rhs);
+    spi_nor_block_lock_cmd src;
+    if(!$cast(src,rhs) || src==null) `uvm_fatal("COPY","Unexpected service item")
+    super.do_copy(rhs);
+    p_mode=src.p_mode; p_opcode=src.p_opcode; p_address=src.p_address;
+    p_polls=src.p_polls; p_locked=src.p_locked; p_status=src.p_status;
+  endfunction
+  virtual function bit do_compare(uvm_object rhs,uvm_comparer comparer);
+    spi_nor_block_lock_cmd other;
+    if(!$cast(other,rhs) || other==null) return 0;
+    return p_mode==other.p_mode && p_opcode===other.p_opcode && p_address===other.p_address &&
+           p_polls==other.p_polls && p_locked===other.p_locked && p_status==other.p_status &&
+           super.do_compare(rhs,comparer);
+  endfunction
+  virtual task execute(virtual spi_if bus);
+    bus.nor_winbond_block_lock(p_mode,p_opcode,p_address,p_polls,p_locked,p_status);
+    status=p_status;
+  endtask
+endclass
+typedef spi_service_seq #(spi_nor_block_lock_cmd) spi_nor_block_lock_seq;
+
 
 class spi_guarded_erase_cmd extends spi_service_item;
   `uvm_object_utils(spi_guarded_erase_cmd)

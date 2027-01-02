@@ -46,3 +46,21 @@ Static compilation only. Functional qualification is pending.
 ## Protection-aware erase planning
 
 See [guarded_erase](guarded_erase.md) for strict rejection, optional skipping of locked sectors and register checks across bank boundaries.
+
+## Winbond individual block and sector locks
+
+For the 16 MiB W25Q128FV geometry, configure the Quad status profile and call `enable_winbond_block_locks(default_wps)` before serving the responder. The array has 16 independently locked 4 KiB sectors at each end and 254 independently locked 64 KiB blocks in between. The lock bits are volatile and reset to locked on pin reset or an accepted software Reset. Read or change WPS in SR3 bit 2 with 15h and 11h. A 06h enable selects a retained WPS write and 50h selects a volatile write, using the Quad status profile's write delays. WPS=1 selects the individual locks for Program and Erase, including Chip Erase. WPS=0 selects the configured register-controlled protection policy. Explicit `protect()` regions apply in either mode.
+
+| Opcode | Request |
+| --- | --- |
+| 36h | Lock the block or sector containing the 24-bit address |
+| 39h | Unlock the addressed block or sector |
+| 3Dh | Read one status byte for the address, with the lock in bit 0 |
+| 7Eh | Lock all blocks and sectors |
+| 98h | Unlock all blocks and sectors |
+
+The model accepts lock writes while idle with WPS and WEL set. A malformed frame, disabled WPS, missing WEL, busy state or `protection_inhibit` prevents the write. The lock operations preserve the model's WEL latch. Use `nor_winbond_block_lock` or `spi_nor_block_lock_seq` for WPS and WEL checks and lock readback. For a global operation the address selects the sampled lock for the readback; the global instruction itself has no address. Use the existing `nor_protection` service with 15h, 11h and mask `04h` for a retained WPS update. These operations use the selected chip's SPI or QPI instruction width.
+
+Set `monitor_nor_block_locks[device]` with `monitor_nor`. For QPI also set `monitor_quad_io[device]` and observe the mode transition. The monitor publishes the address for 36h, 39h and 3Dh and records `nor_lock_valid`/`nor_locked` from 3Dh and `nor_wps_valid`/`nor_wps` from 15h. Readback gives sampled pin data. Runtime qualification remains NOT_RUN.
+
+[Winbond W25Q128FV individual block protection and lock instructions](https://www.mouser.com/datasheet/2/949/w25q128fv_rev_m_05132016_kms-1489795.pdf#page=24)

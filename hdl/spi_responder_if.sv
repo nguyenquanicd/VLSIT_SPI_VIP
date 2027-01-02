@@ -33,6 +33,7 @@ interface spi_responder_if  (
   import spi_responder_pkg::*;
   import spi_service_types::nor_mode_lanes;
   import spi_service_types::qpi_basic_opcode;
+  import spi_service_types::nor_block_lock_opcode;
   import spi_service_types::qpi_dummy_edges;
   import spi_service_types::qpi_wrap_bytes;
   import spi_service_types::quad_io_aligned;
@@ -137,7 +138,8 @@ interface spi_responder_if  (
 
   function automatic bit reads_status(input logic [7:0] op);
     return op===8'h05 || bfpt_status_read(op) ||
-           (qe_profile && !bfpt_qer_enabled && op===8'h35);
+           (qe_profile && !bfpt_qer_enabled && op===8'h35) ||
+           (individual_locks_enabled && op===8'h15);
   endfunction
 
   function automatic bit qe_blocks(input logic [7:0] op);
@@ -147,6 +149,13 @@ interface spi_responder_if  (
 
   function automatic void finish_qe();
     if(!qe_pending || $realtime<qe_ready_at) return;
+    if(wps_pending) begin
+      wps=next_wps;
+      if(qe_write_nv) begin retained_wps=next_wps; write_enabled=0; end
+      wps_pending=0;
+      qe_pending=0;
+      return;
+    end
     qe_value=qe_next;
     if(qe_write_nv) begin
       qe_nv=qe_next; write_enabled=0;
@@ -158,6 +167,7 @@ interface spi_responder_if  (
   function automatic void reset_qe();
     if(qe_pending && qe_write_nv) busy_until=0;
     qe_pending=0; qe_volatile_wren=0; qe_value=qe_nv;
+    wps_pending=0; wps=retained_wps; individual_locks='1;
   endfunction
 
   function automatic bit quad_io_config_valid();
@@ -216,6 +226,24 @@ interface spi_responder_if  (
     if(bfpt_nvcr_enabled()) four_byte=(bfpt_nvcr[0]==nvcr_four_byte_value);
   endfunction
   bit protected_sector[longint unsigned];
+  localparam longint unsigned WINBOND_LOCK_CAPACITY=64'h1000000;
+  bit individual_locks_enabled,wps,retained_wps,wps_pending,next_wps;
+  bit [285:0] individual_locks='1;
+
+  function automatic bit enable_winbond_block_locks(input bit default_wps=0);
+    if(running || (capacity_bytes && capacity_bytes!=WINBOND_LOCK_CAPACITY)) return 0;
+    individual_locks_enabled=1;
+    capacity_bytes=WINBOND_LOCK_CAPACITY;
+    retained_wps=default_wps; wps=default_wps;
+    individual_locks='1;
+    return 1;
+  endfunction
+
+  function automatic int unsigned block_lock_index(input logic [23:0] addr);
+    if(addr<24'h010000) return int'(addr[15:12]);
+    if(addr>=24'hff0000) return 270+int'(addr[15:12]);
+    return 15+int'(addr[23:16]);
+  endfunction
   bit program_error,erase_error;
   byte unsigned flag_status_opcode=8'h70,clear_flags_opcode=8'h50;
   int unsigned protection_unit=4096;
@@ -258,7 +286,11 @@ interface spi_responder_if  (
     longint unsigned limit;
     limit=64'(base)+span;
     if(!span || limit>64'h10000000000 || (capacity_bytes && limit>capacity_bytes)) return 1;
-    if(register_locked(base,limit)) return 1;
+    if(individual_locks_enabled && wps) begin
+      int unsigned first,last;
+      first=block_lock_index(24'(base)); last=block_lock_index(24'(limit-1));
+      for(int unsigned i=first;i<=last;i++) if(individual_locks[i]) return 1;
+    end else if(register_locked(base,limit)) return 1;
     foreach(protected_sector[i]) if(64'(i)*protection_unit<limit &&
         (64'(i)+1)*protection_unit>base) return 1;
     return 0;
@@ -563,6 +595,30 @@ interface spi_responder_if  (
     return 1;
   endfunction
 
+  function automatic bit block_lock_read_driven(input packet tr,input int phase_no);
+    return individual_locks_enabled && wps && !frame_busy && !frame_reset_busy &&
+           frame_power==POWER_READY && !tr.opcode_omitted && phase_no==4 &&
+           tr.data.size()>=4 && !$isunknown(quad_origin(tr));
+  endfunction
+
+  function automatic bit handle_block_lock(input packet tr,input byte unsigned op);
+    if(!individual_locks_enabled || tr.opcode_omitted || !nor_block_lock_opcode(op)) return 0;
+    if(op==8'h3d) begin
+      if(frame_partial || tr.data.size()!=5 || tr.returned.size()!=1) tr.code[13]=1;
+    end else if(frame_partial || !wps || frame_busy || !write_enabled || protection_inhibit) begin
+      tr.code[13]=1;
+    end else if(op inside {8'h7e,8'h98}) begin
+      if(tr.data.size()!=1) tr.code[13]=1;
+      else individual_locks=op==8'h7e?'1:'0;
+    end else if(tr.data.size()!=4 || $isunknown(quad_origin(tr))) begin
+      tr.code[13]=1;
+    end else begin
+      tr.address=quad_origin(tr);
+      individual_locks[block_lock_index(quad_origin(tr))]=op==8'h36;
+    end
+    return 1;
+  endfunction
+
   function automatic bit enable_nor_identification(input logic [63:0] unique_id,
                                                     input logic [7:0] legacy_device_id,
                                                     input logic [23:0] qpi_id='x);
@@ -598,6 +654,11 @@ interface spi_responder_if  (
     end
     if(qe_profile && !bfpt_qer_enabled && tr.data[0][7:0]===8'h35)
       return {winbond_suspend_enabled && suspended,5'b0,qe_value,1'b0};
+    if(individual_locks_enabled && !tr.opcode_omitted) begin
+      if(tr.data[0][7:0]===8'h15) return {5'b0,wps,2'b0};
+      if(tr.data[0][7:0]===8'h3d && block_lock_read_driven(tr,phase_no))
+        return {7'b0,individual_locks[block_lock_index(quad_origin(tr))]};
+    end
     if(nor_identification_enabled && !tr.opcode_omitted) begin
       identity=nor_id_layout(tr.data[0][7:0],frame_qpi);
       if(identity.result_bytes) begin
@@ -740,6 +801,23 @@ interface spi_responder_if  (
     dedicated_erase=0;
     qpi_erase=frame_qpi?spi_service_types::nor_qpi_block_bytes(op):0;
     if(power_handles(tr,op)) return;
+    if(handle_block_lock(tr,op)) return;
+    if(individual_locks_enabled && !tr.opcode_omitted) begin
+      if(op==8'h15) return;
+      if(op==8'h11) begin
+        if(frame_partial || tr.data.size()!=2 || $isunknown(tr.data[1][7:0]) ||
+           frame_busy || qe_pending || protection_inhibit || (!write_enabled && !qe_volatile_wren))
+          tr.code[13]=1;
+        else begin
+          qe_pending=1; wps_pending=1; next_wps=tr.data[1][2]; qe_write_nv=!qe_volatile_wren;
+          qe_ready_at=$realtime+(qe_write_nv?qe_nv_delay:qe_volatile_delay);
+          if(qe_write_nv) busy_until=qe_ready_at;
+          finish_qe();
+        end
+        qe_volatile_wren=0;
+        return;
+      end
+    end
     if(bfpt_address_control && !tr.opcode_omitted && op inside {8'hb7,8'he9}) begin
       bit direct_command,requires_wren;
       direct_command=op==8'hb7 ? geometry.address_switch.enter_direct : geometry.address_switch.exit_direct;
@@ -1052,7 +1130,10 @@ interface spi_responder_if  (
         park_current(); start_array(1,base,sector_size,erase_ns);
       end
       8'hc7,8'h60:if(write_enabled) begin
-        if(protected_sector.num() || register_locked(0,capacity_bytes)) begin erase_error=1; write_enabled=0; return; end
+        if(individual_locks_enabled ? locked_range(0,capacity_bytes) :
+           (protected_sector.num() || register_locked(0,capacity_bytes))) begin
+          erase_error=1; write_enabled=0; return;
+        end
         start_array(1,0,64'h10000000000,erase_ns,1);
       end
     endcase
@@ -1346,6 +1427,12 @@ interface spi_responder_if  (
             if(identity.result_bytes)
               dq_oe=nor_identity_driven(q,identity,phase_no) ? (lanes==1?2:(1<<lanes)-1) : 0;
             else if(!phase_no && nor_identification_enabled) dq_oe=0;
+            if(individual_locks_enabled && phase_no && !q.opcode_omitted) begin
+              if(q.data[0][7:0]===8'h3d)
+                dq_oe=block_lock_read_driven(q,phase_no)?(frame_qpi?8'h0f:8'h02):0;
+              else if(nor_block_lock_opcode(q.data[0][7:0]) || q.data[0][7:0]===8'h11)
+                dq_oe=0;
+            end
             if(phase_no && (qe_blocks(q.data[0][7:0]) || bfpt_status_write(q.data[0][7:0]) ||
                (qe_profile && !bfpt_qer_enabled && q.data[0][7:0] inside {8'h31,8'h50}))) dq_oe=0;
             if(phase_no && bfpt_address_control &&
@@ -1362,6 +1449,8 @@ interface spi_responder_if  (
             if(!double_rate && !mode[0] && k!=n-1) @(sclk);
           end
           q.data.push_back(v);
+          if(phase_no && q.data[0][7:0]===8'h3d && block_lock_read_driven(q,phase_no))
+            q.returned.push_back(reply_byte[7:0]);
           if(power_reply && dq_oe!=0) q.returned.push_back(reply_byte[7:0]);
           if(identity.result_bytes && nor_identity_driven(q,identity,phase_no))
             q.returned.push_back(reply_byte[7:0]);
@@ -1381,6 +1470,15 @@ interface spi_responder_if  (
 
   task automatic serve();
     if(running) $fatal(1,"Responder already active");
+    if(individual_locks_enabled) begin
+      byte unsigned reserved[7]='{8'h11,8'h15,8'h36,8'h39,8'h3d,8'h7e,8'h98};
+      if(!flash_enabled || !qe_profile || bfpt_qer_enabled || capacity_bytes!=WINBOND_LOCK_CAPACITY)
+        $fatal(1,"Winbond block locks require a 16 MiB Quad status profile");
+      foreach(reserved[i])
+        if(nor_reset_opcode_conflict(reserved[i])) $fatal(1,"Winbond block lock opcode conflict");
+      foreach(aliases[op]) if(nor_block_lock_opcode(aliases[op]) || aliases[op] inside {8'h11,8'h15})
+        $fatal(1,"Winbond block lock and WPS opcodes cannot be alias targets");
+    end
     if(winbond_suspend_enabled && (!qe_profile || bfpt_qer_enabled || !suspend_enabled ||
        suspend_opcode!=8'h75 || resume_opcode!=8'h7a ||
        nor_reset_opcode_conflict(8'h75,0) || nor_reset_opcode_conflict(8'h7a,0)))
