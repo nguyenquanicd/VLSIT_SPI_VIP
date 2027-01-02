@@ -432,9 +432,10 @@ class spi_monitor extends uvm_monitor;
         return;
       end
       for(int i=0;i<identity_layout.result_bytes;i++) begin
-        if($isunknown(frame.returned[first_result+i])) begin
+        if($isunknown(frame.returned[first_result+i]) ||
+           (identity_layout.lanes>1 && frame.enables[first_result+i][7:0]!==0)) begin
           frame.nor_identity='0;
-          frame.malformed=1; frame.reason="Unknown NOR identity data";
+          frame.malformed=1; frame.reason="Unknown or host-driven NOR identity data";
           return;
         end
         frame.nor_identity=(frame.nor_identity<<8)|frame.returned[first_result+i];

@@ -316,7 +316,8 @@ task automatic nor_set_sfdp_qe(input bit [1:0] mode,input bit value,
 endtask
 
 task automatic nor_read_identity(input bit [1:0] mode,input logic [7:0] opcode,
-    output logic [63:0] identity,output int unsigned length,output int status);
+    output logic [63:0] identity,output int unsigned length,output int status,
+    input bit device_first=0);
   spi_service_types::nor_id_layout_t shape;
   phase_t instruction,address_phase,response,plan[$];
   int unsigned device,epoch;
@@ -327,13 +328,16 @@ task automatic nor_read_identity(input bit [1:0] mode,input logic [7:0] opcode,
      !(mode inside {0,3}) || cs_n!==1 || quad_io_next.exists(device)) return;
   qpi=qpi_enabled.exists(device);
   shape=spi_service_types::nor_id_layout(opcode,qpi);
-  if(!shape.result_bytes) return;
+  if(!shape.result_bytes || (device_first && shape.header_bytes!=5)) return;
 
   instruction='{lanes:(qpi?4:1),ddr:0,read_en:0,lsb:0,dummy_edges:0,bytes:'{opcode}};
   plan.push_back(instruction);
   if(shape.header_bytes>1) begin
     address_phase='{lanes:shape.lanes,ddr:0,read_en:0,lsb:0,dummy_edges:0,bytes:'{0,0,0}};
-    if(shape.header_bytes==5) address_phase.bytes.push_back(8'hff);
+    if(shape.header_bytes==5) begin
+      address_phase.bytes[2]=device_first?8'h01:8'h00;
+      address_phase.bytes.push_back(8'hff);
+    end
     plan.push_back(address_phase);
   end
   response='{lanes:shape.lanes,ddr:0,read_en:1,lsb:0,dummy_edges:shape.dummy_edges,bytes:{}};

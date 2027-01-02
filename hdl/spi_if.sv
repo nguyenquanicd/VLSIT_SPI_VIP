@@ -35,6 +35,7 @@ typedef struct packed {
 function automatic nor_id_layout_t nor_id_layout(input logic [7:0] op,input bit qpi);
   if(qpi) begin
     if(op===8'h9f) return '{4,1,0,3};
+    if(op===8'h90) return '{4,4,0,2};
     return '0;
   end
   case(op)
@@ -50,7 +51,10 @@ endfunction
 function automatic bit nor_id_header_valid(input logic [31:0] data[$],
                                            input nor_id_layout_t layout);
   if(!layout.result_bytes || data.size()<layout.header_bytes) return 0;
-  if(layout.header_bytes>=4 && {data[1][7:0],data[2][7:0],data[3][7:0]}!==24'b0) return 0;
+  if(layout.header_bytes==4 && layout.lanes==4) return data[3][7:0]===8'h00;
+  if(layout.header_bytes>=4 && {data[1][7:0],data[2][7:0]}!==16'b0) return 0;
+  if(layout.header_bytes==4 && data[3][7:0]!==8'h00) return 0;
+  if(layout.header_bytes==5 && data[3][7:0]!==8'h00 && data[3][7:0]!==8'h01) return 0;
   if(layout.header_bytes==5 && (data[4][7:4]!==4'hf || $isunknown(data[4][3:0]))) return 0;
   return 1;
 endfunction

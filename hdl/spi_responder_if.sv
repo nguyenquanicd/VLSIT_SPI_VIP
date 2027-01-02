@@ -329,6 +329,7 @@ interface spi_responder_if  (
   bit nor_identification_enabled;
   logic [63:0] nor_unique_id;
   logic [7:0] nor_legacy_device_id;
+  logic [23:0] nor_qpi_jedec_id='x;
   realtime busy_until=0,program_ns=50000,erase_ns=1000000;
   // Optional deferred NOR policy. The active operation owns its absolute
   // range even if software changes banks during a suspended read.
@@ -534,17 +535,21 @@ interface spi_responder_if  (
   endfunction
 
   function automatic bit enable_nor_identification(input logic [63:0] unique_id,
-                                                    input logic [7:0] legacy_device_id);
-    if(running || $isunknown({unique_id,legacy_device_id})) return 0;
+                                                    input logic [7:0] legacy_device_id,
+                                                    input logic [23:0] qpi_id='x);
+    if(running || $isunknown({unique_id,legacy_device_id}) ||
+       (qpi_id!=='x && $isunknown(qpi_id))) return 0;
     nor_identification_enabled=1;
     nor_unique_id=unique_id;
     nor_legacy_device_id=legacy_device_id;
+    nor_qpi_jedec_id=qpi_id;
     return 1;
   endfunction
 
   function automatic bit nor_identity_driven(packet tr,input nor_id_layout_t identity,
                                                input int phase_no);
     if(frame_reset_busy || frame_power!=POWER_READY || frame_busy || phase_no<identity.header_bytes ||
+       qe_blocks(tr.data[0][7:0]) ||
        !nor_id_header_valid(tr.data,identity)) return 0;
     return identity.result_bytes==2 || phase_no<identity.header_bytes+identity.result_bytes;
   endfunction
@@ -553,6 +558,7 @@ interface spi_responder_if  (
     longint unsigned a;
     nor_id_layout_t identity;
     int index;
+    bit [23:0] active_jedec;
     finish_array();
     if(phase_no==0 || $isunknown(tr.data[0][7:0])) return 8'hff;
     if(power_enabled && !tr.opcode_omitted && tr.data[0][7:0]===wake_op) return electronic_id;
@@ -567,10 +573,14 @@ interface spi_responder_if  (
       if(identity.result_bytes) begin
         if(!nor_identity_driven(tr,identity,phase_no)) return 8'hff;
         index=phase_no-identity.header_bytes;
+        active_jedec=frame_qpi && !$isunknown(nor_qpi_jedec_id)?nor_qpi_jedec_id:jedec_id;
         case(tr.data[0][7:0])
-          8'h9f: return jedec_id[23-index*8-:8];
+          8'h9f: return active_jedec[23-index*8-:8];
           8'h4b: return nor_unique_id[63-index*8-:8];
-          default: return index%2 ? nor_legacy_device_id : jedec_id[23:16];
+          default: begin
+            if(identity.header_bytes==5 && tr.data[3][7:0]===8'h01) index++;
+            return index%2 ? nor_legacy_device_id : active_jedec[23:16];
+          end
         endcase
       end
     end
